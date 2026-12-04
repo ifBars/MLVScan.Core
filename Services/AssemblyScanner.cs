@@ -2,6 +2,7 @@ using MLVScan.Abstractions;
 using MLVScan.Models;
 using MLVScan.Models.Rules;
 using MLVScan.Services.Diagnostics;
+using MLVScan.Services.Helpers;
 using Mono.Cecil;
 
 namespace MLVScan.Services
@@ -132,7 +133,7 @@ namespace MLVScan.Services
                     ReadWrite = false,
                     InMemory = true,
                     ReadSymbols = false,
-                    AssemblyResolver = _resolverProvider.CreateResolver(),
+                    AssemblyResolver = new CachingAssemblyResolver(_resolverProvider.CreateResolver()),
                 };
 
                 var readAssemblyStart = _telemetry.StartTimestamp();
@@ -228,7 +229,7 @@ namespace MLVScan.Services
                     ReadWrite = false,
                     InMemory = true,
                     ReadSymbols = false,
-                    AssemblyResolver = _resolverProvider.CreateResolver(),
+                    AssemblyResolver = new CachingAssemblyResolver(_resolverProvider.CreateResolver()),
                 };
 
                 var readAssemblyStart = _telemetry.StartTimestamp();
