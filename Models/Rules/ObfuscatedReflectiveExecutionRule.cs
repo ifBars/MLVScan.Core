@@ -596,7 +596,7 @@ namespace MLVScan.Models.Rules
             return (strings.ToList(), false);
         }
 
-        private static bool TryDecodePrintableBytes(byte[] bytes, out string decoded)
+        internal static bool TryDecodePrintableBytes(byte[] bytes, out string decoded)
         {
             decoded = string.Empty;
             if (bytes.Length < 3 || bytes.Length > MaximumDecodedStaticArrayFieldBytes)
@@ -620,7 +620,7 @@ namespace MLVScan.Models.Rules
             return true;
         }
 
-        private static bool TryDecodeHexString(string literal, out string decoded)
+        internal static bool TryDecodeHexString(string literal, out string decoded)
         {
             decoded = string.Empty;
             if (!ObfuscatedDecodeMatcher.IsHexLikeLiteral(literal))

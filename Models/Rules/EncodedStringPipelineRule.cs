@@ -474,7 +474,7 @@ namespace MLVScan.Models.Rules
             return false;
         }
 
-        private static IReadOnlyList<int> CollectFixedXorKeys(MethodDefinition method)
+        internal static IReadOnlyList<int> CollectFixedXorKeys(MethodDefinition method)
         {
             var instructions = method.Body.Instructions;
             bool callsEncodingGetString = instructions.Any(instruction =>
@@ -507,7 +507,7 @@ namespace MLVScan.Models.Rules
             return keys.ToList();
         }
 
-        private static bool TryDecodeFixedXor(byte[] bytes, int key, out string decoded)
+        internal static bool TryDecodeFixedXor(byte[] bytes, int key, out string decoded)
         {
             decoded = string.Empty;
             var transformed = new byte[bytes.Length];

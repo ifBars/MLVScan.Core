@@ -3,6 +3,7 @@ using MLVScan.Abstractions;
 using MLVScan.Models;
 using MLVScan.Models.Dto;
 using MLVScan.Models.ThreatIntel;
+using MLVScan.Services.MachineLearning;
 using MLVScan.Services.ThreatIntel;
 using Mono.Cecil;
 
@@ -131,6 +132,11 @@ public static class ScanResultMapper
             {
                 result.DeveloperGuidance = guidances;
             }
+        }
+
+        if (options.IncludeMlFeatures)
+        {
+            result.MlFeatures = MlFeatureExtractor.Extract(assemblyBytes, findingsList);
         }
 
         return result;

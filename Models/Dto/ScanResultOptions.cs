@@ -70,6 +70,16 @@ public class ScanResultOptions
     public bool IncludeDataFlows { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the optional machine-learning feature vector is emitted.
+    /// </summary>
+    /// <remarks>
+    /// Disabled by default so production reports are unchanged. When enabled, the mapper re-reads the
+    /// supplied bytes as metadata only and populates <see cref="ScanResultDto.MlFeatures"/>. It does not
+    /// change scanner analysis, threat families or the final disposition.
+    /// </remarks>
+    public bool IncludeMlFeatures { get; set; } = false;
+
+    /// <summary>
     /// Creates options for the WASM host.
     /// </summary>
     /// <param name="developerMode">Whether to include developer guidance.</param>

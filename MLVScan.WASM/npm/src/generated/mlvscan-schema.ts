@@ -37,6 +37,7 @@ export interface ScanResult {
   developerGuidance?: DeveloperGuidance[] | null
   threatFamilies?: ThreatFamily[] | null
   disposition?: ThreatDisposition | null
+  mlFeatures?: MlFeatures | null
 }
 
 export interface AnalysisCompleteness {
@@ -128,6 +129,11 @@ export interface Finding {
   callChain?: CallChain | null
   dataFlowChain?: DataFlowChain | null
   visibility?: FindingVisibility | null
+}
+
+export interface MlFeatures {
+  version: string
+  features: Record<string, number>
 }
 
 export interface ScanInput {

@@ -94,6 +94,10 @@ Process recovery defaults to 4,096 work units, depth 32, and 32 alternatives. De
 
 `ValueResolutionBudget` is an advanced diagnostic for partial process-value recovery. It triggers retry mode and retains the candidates recovered so far. It does not, by itself, establish malicious behavior or mean that assembly instructions were skipped. Deep analysis can still reach a limit or encounter values that depend on runtime input.
 
+### Machine-learning features (research)
+
+Set `ScanResultOptions.IncludeMlFeatures = true` to add an optional `mlFeatures` vector (`version`, `features`) to the schema result. It is off by default, never changes findings or the disposition, and contains only fixed numeric category names. See [docs/ml-features.md](docs/ml-features.md) for the `core-static-v2` contract.
+
 ## Documentation
 
 Complete documentation is available in the [MLVScan.Core docs](https://mlvscan.com/docs/reference/core/).

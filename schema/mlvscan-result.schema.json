@@ -93,6 +93,16 @@
           "type": "null"
         }
       ]
+    },
+    "mlFeatures": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MlFeatures"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -743,6 +753,24 @@
         "description",
         "severity",
         "location"
+      ]
+    },
+    "MlFeatures": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "features"
       ]
     },
     "ScanInput": {

@@ -99,4 +99,13 @@ public class ScanResultDto
     /// ad hoc checks against individual rule severities.
     /// </remarks>
     public ThreatDispositionDto? Disposition { get; set; }
+
+    /// <summary>
+    /// Gets or sets the optional machine-learning feature vector.
+    /// </summary>
+    /// <remarks>
+    /// A null value means the host did not request features. The vector is research input only and
+    /// does not influence findings, threat families or <see cref="Disposition"/>.
+    /// </remarks>
+    public MlFeaturesDto? MlFeatures { get; set; }
 }
