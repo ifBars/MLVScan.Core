@@ -138,10 +138,16 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
         out IReadOnlyList<string> evidence)
     {
         evidence = [];
+        var directFileDownloadHelpers = rootType.Methods
+            .Where(static method => method.HasBody && PassesParametersToDirectFileDownload(method))
+            .Select(static method => method.Name)
+            .ToHashSet(StringComparer.Ordinal);
         var downloadHelpers = methods
             .Where(HasLinkedNetworkByteWrite)
             .Select(method => GetOuterHelperName(rootType, method))
             .Where(static name => name != null)
+            .Cast<string>()
+            .Concat(directFileDownloadHelpers)
             .ToHashSet(StringComparer.Ordinal);
         var launchHelpers = rootType.Methods
             .Where(static method => method.HasBody && LaunchesPathParameter(method))
@@ -170,9 +176,26 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
                     download.DeclaringType.FullName != rootType.FullName ||
                     !downloadHelpers.Contains(download.Name) ||
                     download.Parameters.Count < 2 ||
-                    !TryGetExecutablePayloadUrlArgument(caller, helper, downloadIndex, download,
-                        out var payloadUrl) ||
                     !TryGetArgumentIdentity(caller, helper, downloadIndex, download, 1, out var stagedPath))
+                {
+                    continue;
+                }
+
+                // A literal .exe URL is sufficient on its own. A runtime-decoded URL hides the payload type,
+                // so it additionally requires TEMP staging and a concealed launch of the staged path.
+                string payloadUrl;
+                bool requiresConcealedTempLaunch;
+                if (TryGetExecutablePayloadUrlArgument(caller, helper, downloadIndex, download, out var literalUrl))
+                {
+                    payloadUrl = literalUrl;
+                    requiresConcealedTempLaunch = false;
+                }
+                else if (TryGetDecodedPayloadUrlArgument(caller, helper, downloadIndex, download, out var decoder))
+                {
+                    payloadUrl = $"<runtime-decoded via {decoder}>";
+                    requiresConcealedTempLaunch = true;
+                }
+                else
                 {
                     continue;
                 }
@@ -189,12 +212,22 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
                         continue;
                     }
 
+                    if (requiresConcealedTempLaunch &&
+                        (!CallsTempPath(caller) || !ConfiguresHiddenLaunch(launch.Resolve())))
+                    {
+                        continue;
+                    }
+
                     evidence =
                     [
                         $"download: {download.FullName} called from {caller.FullName}",
-                        "source: network bytes are passed to File.WriteAllBytes in the download helper",
+                        directFileDownloadHelpers.Contains(download.Name)
+                            ? "source: the download helper passes the URL and staged path straight to WebClient.DownloadFile"
+                            : "source: network bytes are passed to File.WriteAllBytes in the download helper",
                         $"payload URL: {payloadUrl}",
-                        $"execution: {launch.FullName} receives the same staged path"
+                        requiresConcealedTempLaunch
+                            ? $"execution: {launch.FullName} launches the same TEMP-staged path with a hidden window"
+                            : $"execution: {launch.FullName} receives the same staged path"
                     ];
                     return true;
                 }
@@ -242,6 +275,171 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
                 {
                     return true;
                 }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Matches a helper such as <c>Download(string url, string path)</c> that forwards both of its first two
+    /// parameters into a WebClient file download, so network bytes go straight to the staged path.
+    /// </summary>
+    private static bool PassesParametersToDirectFileDownload(MethodDefinition method)
+    {
+        if (method.Parameters.Count < 2)
+        {
+            return false;
+        }
+
+        var instructions = method.Body.Instructions;
+        if (!instructions.Any(static instruction =>
+                instruction.Operand is MethodReference called && IsDirectFileDownload(called)))
+        {
+            return false;
+        }
+
+        var helper = new DataFlowInstructionHelper(instructions);
+        for (var index = 0; index < instructions.Count; index++)
+        {
+            if (instructions[index].Operand is not MethodReference called ||
+                !IsDirectFileDownload(called) ||
+                called.Parameters.Count < 2 ||
+                !helper.TryGetCallArgumentProducerIndex(instructions, index, called, 0, out var urlProducer) ||
+                !helper.TryGetCallArgumentProducerIndex(instructions, index, called, 1, out var pathProducer) ||
+                !IsParameterOrUriWrappedParameter(method, helper, instructions, urlProducer, 0) ||
+                !helper.TryGetMethodParameterIndex(method, instructions[pathProducer], out var pathParameter) ||
+                pathParameter != 1)
+            {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsParameterOrUriWrappedParameter(
+        MethodDefinition method,
+        DataFlowInstructionHelper helper,
+        Mono.Collections.Generic.Collection<Instruction> instructions,
+        int producerIndex,
+        int expectedParameter)
+    {
+        var producer = instructions[producerIndex];
+        if (helper.TryGetMethodParameterIndex(method, producer, out var parameterIndex))
+        {
+            return parameterIndex == expectedParameter;
+        }
+
+        return producer.OpCode == OpCodes.Newobj &&
+               producer.Operand is MethodReference ctor &&
+               ctor.DeclaringType?.FullName == "System.Uri" &&
+               ctor.Parameters.Count > 0 &&
+               helper.TryGetCallArgumentProducerIndex(instructions, producerIndex, ctor, 0, out var innerProducer) &&
+               helper.TryGetMethodParameterIndex(method, instructions[innerProducer], out var innerParameter) &&
+               innerParameter == expectedParameter;
+    }
+
+    private static bool IsDirectFileDownload(MethodReference method) =>
+        method.DeclaringType?.FullName == "System.Net.WebClient" &&
+        (method.Name == "DownloadFile" ||
+         method.Name == "DownloadFileAsync" ||
+         method.Name == "DownloadFileTaskAsync");
+
+    /// <summary>
+    /// Matches a download URL argument produced by a string-decoding routine (for example a fixed-key XOR over
+    /// base64 text) instead of a readable literal.
+    /// </summary>
+    private static bool TryGetDecodedPayloadUrlArgument(
+        MethodDefinition caller,
+        DataFlowInstructionHelper helper,
+        int callIndex,
+        MethodReference called,
+        out string decoder)
+    {
+        decoder = string.Empty;
+        var instructions = caller.Body.Instructions;
+        if (!helper.TryGetCallArgumentProducerIndex(instructions, callIndex, called, 0, out var producerIndex))
+        {
+            return false;
+        }
+
+        if (instructions[producerIndex].TryGetLocalIndex(out var localIndex))
+        {
+            var stores = helper.GetReachingLocalStoreIndexes(instructions, producerIndex, localIndex);
+            if (stores.Count != 1 ||
+                !helper.TryGetConsumedValueProducerIndex(instructions, stores.Single(), out producerIndex))
+            {
+                return false;
+            }
+        }
+
+        if (instructions[producerIndex].Operand is not MethodReference producerCall ||
+            producerCall.ReturnType.FullName != "System.String")
+        {
+            return false;
+        }
+
+        if (IsTextDecode(producerCall) || IsStringDecoderMethod(producerCall.Resolve()))
+        {
+            decoder = $"{producerCall.DeclaringType?.FullName}.{producerCall.Name}";
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsTextDecode(MethodReference method) =>
+        method.DeclaringType?.FullName?.StartsWith("System.Text.", StringComparison.Ordinal) == true &&
+        method.DeclaringType.FullName.EndsWith("Encoding", StringComparison.Ordinal) &&
+        method.Name == "GetString";
+
+    private static bool IsStringDecoderMethod(MethodDefinition? method)
+    {
+        if (method?.HasBody != true)
+        {
+            return false;
+        }
+
+        var instructions = method.Body.Instructions;
+        bool transformsBytes = instructions.Any(static instruction => instruction.OpCode == OpCodes.Xor) ||
+                               instructions.Any(static instruction =>
+                                   instruction.Operand is MethodReference called &&
+                                   called.DeclaringType?.FullName == "System.Convert" &&
+                                   called.Name == "FromBase64String");
+        bool producesText = instructions.Any(static instruction =>
+            instruction.Operand is MethodReference called && IsTextDecode(called));
+        return transformsBytes && producesText;
+    }
+
+    private static bool CallsTempPath(MethodDefinition method) =>
+        method.Body.Instructions.Any(static instruction =>
+            instruction.Operand is MethodReference called &&
+            called.DeclaringType?.FullName == "System.IO.Path" &&
+            (called.Name == "GetTempPath" || called.Name == "GetTempFileName"));
+
+    /// <summary>
+    /// Matches <c>WindowStyle = ProcessWindowStyle.Hidden</c> or <c>CreateNoWindow = true</c> on a
+    /// ProcessStartInfo configured inside the launch helper.
+    /// </summary>
+    private static bool ConfiguresHiddenLaunch(MethodDefinition? method)
+    {
+        if (method?.HasBody != true)
+        {
+            return false;
+        }
+
+        var instructions = method.Body.Instructions;
+        for (var index = 1; index < instructions.Count; index++)
+        {
+            if (instructions[index].Operand is MethodReference called &&
+                called.DeclaringType?.FullName == "System.Diagnostics.ProcessStartInfo" &&
+                (called.Name == "set_WindowStyle" || called.Name == "set_CreateNoWindow") &&
+                instructions[index - 1].OpCode == OpCodes.Ldc_I4_1)
+            {
+                return true;
             }
         }
 

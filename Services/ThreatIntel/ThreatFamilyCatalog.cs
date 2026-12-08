@@ -102,7 +102,13 @@ internal static partial class ThreatFamilyCatalog
                 "b5133362b4327a1bfecd45fe651b841372a1394fcbb6f8906a6724990b50e8a4",
                 "5b0e8fee2066284729b02a0252abeea3b5b00b0958c386f746535d7812f2f632",
                 "45788a5b0008f42109fb409b0ca8dfc4484feb75ef39f9f65461111301307ff7",
-                "d4c7c8d744e7fe59f5aad28d7d12965704f1725758872ba08a0e190a20f0b52c"
+                "d4c7c8d744e7fe59f5aad28d7d12965704f1725758872ba08a0e190a20f0b52c",
+                // 2026-12 Nexus wave: base64-embedded WebClient stager loaded from spoofed BCL namespaces
+                "ce45ad0a0f9327f91a6961830299f1b20824f2b0c0fba82b0f81d397add61945",
+                "afae55ded392e008e773e2acc86f3647cdd19897f3606d2cecc4405094d76d14",
+                "58dfa9601a668cdeaf08b83abf3be545a0295ba2b37f08280cb0622e67531df3",
+                "d5403d087e530d8bfc4ba9d0320fa071d19011e059b5026b9366d2c3c904e319",
+                "b5303efb69e67af626b6aa2fa2297326e3d4b0897cf3eb857bf1c3d541c05bb9"
             ],
             Variants =
             [

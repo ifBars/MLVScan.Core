@@ -118,6 +118,164 @@ public class AssemblyDynamicLoadRuleBranchTests
     }
 
     [Fact]
+    public void PostAnalysisRefine_Base64LiteralAssemblyPayload_ScansInlineAssembly()
+    {
+        var module = CreateAssembly("InlineLiteralLoader").MainModule;
+        var payload = Convert.ToBase64String(BuildInnerAssemblyBytesWithProcessStart());
+        QueueInlineBase64Load(_rule, module, Instruction.Create(OpCodes.Ldstr, payload));
+
+        var refined = _rule.PostAnalysisRefine(module, Enumerable.Empty<ScanFinding>()).ToList();
+
+        refined.Should().Contain(finding =>
+            finding.RuleId == "AssemblyDynamicLoadRule" &&
+            finding.Description.Contains("inline constant", StringComparison.Ordinal) &&
+            finding.RiskScore > 50);
+        refined.Should().Contain(finding =>
+            finding.RuleId == "ProcessStartRule" &&
+            finding.Location.StartsWith("Inline payload 'inline base64 literal'", StringComparison.Ordinal) &&
+            finding.Description.Contains("powershell.exe", StringComparison.OrdinalIgnoreCase) &&
+            finding.BypassCompanionCheck);
+    }
+
+    [Fact]
+    public void PostAnalysisRefine_Base64PayloadHeldInStaticField_ScansInlineAssembly()
+    {
+        var module = CreateAssembly("StaticFieldLoader").MainModule;
+        var holder = new TypeDefinition("System.ComponentModel", "TypeCache",
+            Mono.Cecil.TypeAttributes.NotPublic | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed,
+            module.TypeSystem.Object);
+        module.Types.Add(holder);
+        var field = new FieldDefinition("Blob",
+            Mono.Cecil.FieldAttributes.Private | Mono.Cecil.FieldAttributes.Static | Mono.Cecil.FieldAttributes.InitOnly,
+            module.TypeSystem.String);
+        holder.Fields.Add(field);
+        var cctor = new MethodDefinition(".cctor",
+            Mono.Cecil.MethodAttributes.Private | Mono.Cecil.MethodAttributes.Static |
+            Mono.Cecil.MethodAttributes.SpecialName | Mono.Cecil.MethodAttributes.RTSpecialName |
+            Mono.Cecil.MethodAttributes.HideBySig,
+            module.TypeSystem.Void);
+        holder.Methods.Add(cctor);
+        var cctorIl = cctor.Body.GetILProcessor();
+        cctorIl.Emit(OpCodes.Ldstr, Convert.ToBase64String(BuildInnerAssemblyBytesWithProcessStart()));
+        cctorIl.Emit(OpCodes.Stsfld, field);
+        cctorIl.Emit(OpCodes.Ret);
+        QueueInlineBase64Load(_rule, module, Instruction.Create(OpCodes.Ldsfld, field));
+
+        var refined = _rule.PostAnalysisRefine(module, Enumerable.Empty<ScanFinding>()).ToList();
+
+        refined.Should().Contain(finding =>
+            finding.RuleId == "ProcessStartRule" &&
+            finding.Location.StartsWith("Inline payload 'inline base64 field System.ComponentModel.TypeCache.Blob'",
+                StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PostAnalysisRefine_RawByteArrayInitializerPayload_ScansInlineAssembly()
+    {
+        var module = CreateAssembly("ArrayInitializerLoader").MainModule;
+        var payloadBytes = BuildInnerAssemblyBytesWithProcessStart();
+        var dataField = new FieldDefinition("PayloadData",
+            Mono.Cecil.FieldAttributes.Assembly | Mono.Cecil.FieldAttributes.Static |
+            Mono.Cecil.FieldAttributes.InitOnly | Mono.Cecil.FieldAttributes.HasFieldRVA,
+            module.TypeSystem.Byte)
+        {
+            InitialValue = payloadBytes
+        };
+        var loadBytes = CreateMethodReference("System.Reflection", "Assembly", "Load", module, "System.Byte[]");
+        var initializeArray = CreateMethodReference("System.Runtime.CompilerServices", "RuntimeHelpers",
+            "InitializeArray", module, "System.Array", "System.RuntimeFieldHandle");
+        var instructions = new Mono.Collections.Generic.Collection<Instruction>
+        {
+            Instruction.Create(OpCodes.Ldc_I4, payloadBytes.Length),
+            Instruction.Create(OpCodes.Newarr, module.TypeSystem.Byte),
+            Instruction.Create(OpCodes.Dup),
+            Instruction.Create(OpCodes.Ldtoken, dataField),
+            Instruction.Create(OpCodes.Call, initializeArray),
+            Instruction.Create(OpCodes.Call, loadBytes)
+        };
+        _rule.AnalyzeContextualPattern(loadBytes, instructions, 5, new MethodSignals()).ToList();
+
+        var refined = _rule.PostAnalysisRefine(module, Enumerable.Empty<ScanFinding>()).ToList();
+
+        refined.Should().Contain(finding =>
+            finding.RuleId == "ProcessStartRule" &&
+            finding.Location.StartsWith("Inline payload 'inline byte array", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PostAnalysisRefine_Base64LiteralThatIsNotAnAssembly_ReturnsNoInlineFindings()
+    {
+        var module = CreateAssembly("InlineNonAssembly").MainModule;
+        // Starts with the encoded MZ prefix but is not a valid PE image.
+        var payload = Convert.ToBase64String(
+            [0x4D, 0x5A, .. Enumerable.Repeat((byte)0x41, 512).ToArray()]);
+        QueueInlineBase64Load(_rule, module, Instruction.Create(OpCodes.Ldstr, payload));
+
+        var refined = _rule.PostAnalysisRefine(module, Enumerable.Empty<ScanFinding>()).ToList();
+
+        refined.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void PostAnalysisRefine_InlinePayloadLargerThanConfiguredLimit_IsNotDecoded()
+    {
+        var module = CreateAssembly("InlineOversized").MainModule;
+        var oversized = new byte[(2 * 1024 * 1024) + 16];
+        var inner = BuildInnerAssemblyBytesWithProcessStart();
+        Array.Copy(inner, oversized, inner.Length);
+        QueueInlineBase64Load(_rule, module, Instruction.Create(OpCodes.Ldstr, Convert.ToBase64String(oversized)));
+        _ = new AssemblyScanner([_rule], new ScanConfig { MaxRecursiveResourceSizeMB = 1 });
+
+        var refined = _rule.PostAnalysisRefine(module, Enumerable.Empty<ScanFinding>()).ToList();
+
+        refined.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Scan_SpoofedNamespaceLoaderWithBase64Payload_SurfacesInnerPayloadFindings()
+    {
+        var assembly = CreateAssembly("InlineLoaderEndToEnd");
+        var module = assembly.MainModule;
+        var loaderType = new TypeDefinition("Microsoft.Internal", "TypeCache",
+            Mono.Cecil.TypeAttributes.NotPublic | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed,
+            module.TypeSystem.Object);
+        module.Types.Add(loaderType);
+        var bind = new MethodDefinition("Bind",
+            Mono.Cecil.MethodAttributes.Assembly | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+        loaderType.Methods.Add(bind);
+        var il = bind.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldstr, Convert.ToBase64String(BuildInnerAssemblyBytesWithProcessStart()));
+        il.Emit(OpCodes.Call, module.ImportReference(typeof(Convert).GetMethod(nameof(Convert.FromBase64String))!));
+        il.Emit(OpCodes.Call, module.ImportReference(
+            typeof(System.Reflection.Assembly).GetMethod(nameof(System.Reflection.Assembly.Load), [typeof(byte[])])!));
+        il.Emit(OpCodes.Ldstr, "Inner.Payload");
+        il.Emit(OpCodes.Callvirt, module.ImportReference(
+            typeof(System.Reflection.Assembly).GetMethod(nameof(System.Reflection.Assembly.GetType), [typeof(string)])!));
+        il.Emit(OpCodes.Ldstr, "Run");
+        il.Emit(OpCodes.Callvirt, module.ImportReference(
+            typeof(Type).GetMethod(nameof(Type.GetMethod), [typeof(string)])!));
+        il.Emit(OpCodes.Ldnull);
+        il.Emit(OpCodes.Ldnull);
+        il.Emit(OpCodes.Callvirt, module.ImportReference(
+            typeof(System.Reflection.MethodBase).GetMethod(nameof(System.Reflection.MethodBase.Invoke),
+                [typeof(object), typeof(object[])])!));
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ret);
+
+        using var stream = new MemoryStream();
+        assembly.Write(stream);
+        stream.Position = 0;
+
+        var findings = new AssemblyScanner(RuleFactory.CreateDefaultRules())
+            .Scan(stream, "InlineLoaderEndToEnd.dll").ToList();
+
+        findings.Should().Contain(finding =>
+            finding.RuleId == "ProcessStartRule" &&
+            finding.Location.StartsWith("Inline payload 'inline base64 literal'", StringComparison.Ordinal) &&
+            finding.Description.Contains("powershell.exe", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void ClassifyOverloadAndBaseScore_CoversMajorOverloadBranches()
     {
         var classify = GetPrivateStaticMethod("ClassifyOverload");
@@ -283,6 +441,23 @@ public class AssemblyDynamicLoadRuleBranchTests
         {
             Instruction.Create(OpCodes.Ldstr, resourceName),
             Instruction.Create(OpCodes.Call, getResource),
+            Instruction.Create(OpCodes.Call, loadBytes)
+        };
+
+        rule.AnalyzeContextualPattern(loadBytes, instructions, 2, new MethodSignals()).ToList();
+    }
+
+    private static void QueueInlineBase64Load(
+        AssemblyDynamicLoadRule rule,
+        ModuleDefinition module,
+        Instruction base64Producer)
+    {
+        var loadBytes = CreateMethodReference("System.Reflection", "Assembly", "Load", module, "System.Byte[]");
+        var fromBase64 = CreateMethodReference("System", "Convert", "FromBase64String", module, "System.String");
+        var instructions = new Mono.Collections.Generic.Collection<Instruction>
+        {
+            base64Producer,
+            Instruction.Create(OpCodes.Call, fromBase64),
             Instruction.Create(OpCodes.Call, loadBytes)
         };
 

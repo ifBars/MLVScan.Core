@@ -178,13 +178,14 @@ namespace MLVScan.Models.Rules
                 BypassCompanionCheck = totalScore >= 75
             };
 
-            // Store pending finding for PostAnalysisRefine (resource scanning enrichment)
-            if (provenance.HasResourceSource)
+            // Store pending finding for PostAnalysisRefine (resource or inline payload scanning enrichment)
+            if (provenance.HasResourceSource || provenance.InlinePayload != null)
             {
                 _pendingFindings.Add(new PendingLoadFinding
                 {
                     Finding = finding,
                     ResourceName = provenance.ResourceName,
+                    InlinePayload = provenance.InlinePayload,
                     InstructionIndex = instructionIndex,
                     Overload = overload,
                     TotalScore = totalScore
@@ -320,11 +321,25 @@ namespace MLVScan.Models.Rules
 
             foreach (var pending in _pendingFindings)
             {
-                if (string.IsNullOrEmpty(pending.ResourceName))
-                    continue;
+                var innerFindings = new List<ScanFinding>();
+                string payloadName = string.Empty;
+                bool fromResource = false;
 
-                // Try to find and scan the embedded resource
-                var innerFindings = ScanEmbeddedResource(module, pending.ResourceName, _maxRecursiveResourceBytes);
+                // Try to find and scan the embedded resource first, then any inline constant payload
+                if (!string.IsNullOrEmpty(pending.ResourceName))
+                {
+                    innerFindings = ScanEmbeddedResource(module, pending.ResourceName, _maxRecursiveResourceBytes);
+                    payloadName = pending.ResourceName;
+                    fromResource = true;
+                }
+
+                if (innerFindings.Count == 0 && pending.InlinePayload != null)
+                {
+                    innerFindings = ScanInlinePayload(pending.InlinePayload, _maxRecursiveResourceBytes);
+                    payloadName = pending.InlinePayload.Label;
+                    fromResource = false;
+                }
+
                 if (innerFindings.Count > 0)
                 {
                     // Compute boost from inner findings
@@ -341,9 +356,10 @@ namespace MLVScan.Models.Rules
                     if (innerFindings.Count > 3)
                         innerDesc += $" (+{innerFindings.Count - 3} more)";
 
+                    var sourceDescription = fromResource ? "loaded from resources" : "loaded from an inline constant";
                     additionalFindings.Add(new ScanFinding(
                         pending.Finding.Location,
-                        $"Embedded assembly '{pending.ResourceName}' loaded from resources contains suspicious code: {innerDesc} (combined score {newScore})",
+                        $"Embedded assembly '{payloadName}' {sourceDescription} contains suspicious code: {innerDesc} (combined score {newScore})",
                         newSeverity,
                         pending.Finding.CodeSnippet)
                     {
@@ -354,7 +370,8 @@ namespace MLVScan.Models.Rules
 
                     foreach (var innerFinding in innerFindings)
                     {
-                        additionalFindings.Add(CreateEmbeddedChildFinding(pending.ResourceName, innerFinding));
+                        additionalFindings.Add(CreateEmbeddedChildFinding(
+                            fromResource ? "Embedded resource" : "Inline payload", payloadName, innerFinding));
                     }
                 }
             }
@@ -518,6 +535,12 @@ namespace MLVScan.Models.Rules
             public bool HasWriteThenLoad { get; set; }
             public string? ResourceName { get; set; }
 
+            /// <summary>
+            /// Compile-time constant bytes (a decoded base64 literal or a static array initializer) found in the
+            /// backward slice. These ship inside the scanned module, so they can be scanned like a resource.
+            /// </summary>
+            public InlinePayload? InlinePayload { get; set; }
+
             public string GetSummary()
             {
                 var parts = new List<string>();
@@ -574,6 +597,12 @@ namespace MLVScan.Models.Rules
                     {
                         result.HasBase64 = true;
                         result.Score += 15;
+                        result.InlinePayload ??= TryCaptureBase64LiteralPayload(instructions, i);
+                    }
+
+                    if (declType == "System.Runtime.CompilerServices.RuntimeHelpers" && mName == "InitializeArray")
+                    {
+                        result.InlinePayload ??= TryCaptureArrayInitializerPayload(instructions, i);
                     }
 
                     // Crypto
@@ -1129,6 +1158,48 @@ namespace MLVScan.Models.Rules
                     resourceData.Length == 0)
                     return findings;
 
+                findings.AddRange(ScanPayloadBytes(resourceData, resourceName, maxResourceBytes));
+            }
+            catch
+            {
+                // Resource analysis failed, skip
+            }
+
+            return findings;
+        }
+
+        private static List<ScanFinding> ScanInlinePayload(InlinePayload payload, long maxPayloadBytes)
+        {
+            try
+            {
+                byte[]? data = payload.Bytes;
+                if (data == null && payload.Base64Text != null)
+                {
+                    // Base64 expands 4:3, so reject oversized literals before allocating the decoded buffer.
+                    if ((long)payload.Base64Text.Length / 4 * 3 > maxPayloadBytes)
+                        return new List<ScanFinding>();
+
+                    data = Convert.FromBase64String(payload.Base64Text);
+                }
+
+                if (data == null || data.Length == 0 || data.LongLength > maxPayloadBytes)
+                    return new List<ScanFinding>();
+
+                return ScanPayloadBytes(data, payload.Label, maxPayloadBytes);
+            }
+            catch
+            {
+                // Malformed base64 or unreadable payload, skip
+                return new List<ScanFinding>();
+            }
+        }
+
+        private static List<ScanFinding> ScanPayloadBytes(byte[] resourceData, string resourceName, long maxResourceBytes)
+        {
+            var findings = new List<ScanFinding>();
+
+            try
+            {
                 // Check if it looks like a PE/assembly (MZ header)
                 if (resourceData.Length < 2 || resourceData[0] != 0x4D || resourceData[1] != 0x5A)
                 {
@@ -1195,11 +1266,99 @@ namespace MLVScan.Models.Rules
             }
             catch
             {
-                // Resource analysis failed, skip
+                // Payload analysis failed, skip
             }
 
             return findings;
         }
+
+        /// <summary>
+        /// Captures the base64 text passed to <c>Convert.FromBase64String</c> when it is a string literal or a
+        /// static string field initialized from a literal in the declaring type's static constructor.
+        /// </summary>
+        private static InlinePayload? TryCaptureBase64LiteralPayload(
+            Mono.Collections.Generic.Collection<Instruction> instructions,
+            int fromBase64Index)
+        {
+            if (fromBase64Index <= 0)
+                return null;
+
+            var producer = instructions[fromBase64Index - 1];
+            if (producer.OpCode == OpCodes.Ldstr && producer.Operand is string literal)
+            {
+                return IsPlausiblePayloadBase64(literal)
+                    ? new InlinePayload("inline base64 literal", literal, null)
+                    : null;
+            }
+
+            if (producer.OpCode == OpCodes.Ldsfld && producer.Operand is FieldReference fieldReference &&
+                TryGetStaticStringInitializer(fieldReference.Resolve(), out var fieldLiteral) &&
+                IsPlausiblePayloadBase64(fieldLiteral))
+            {
+                return new InlinePayload(
+                    $"inline base64 field {fieldReference.DeclaringType?.FullName}.{fieldReference.Name}",
+                    fieldLiteral,
+                    null);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Captures the raw bytes behind <c>RuntimeHelpers.InitializeArray(array, fieldHandle)</c>, which is how
+        /// the compiler emits a large constant <c>byte[]</c>.
+        /// </summary>
+        private static InlinePayload? TryCaptureArrayInitializerPayload(
+            Mono.Collections.Generic.Collection<Instruction> instructions,
+            int initializeArrayIndex)
+        {
+            if (initializeArrayIndex <= 0 ||
+                instructions[initializeArrayIndex - 1].OpCode != OpCodes.Ldtoken ||
+                instructions[initializeArrayIndex - 1].Operand is not FieldReference fieldReference)
+                return null;
+
+            var initialValue = fieldReference.Resolve()?.InitialValue;
+            return initialValue is { Length: > 2 } && initialValue[0] == 0x4D && initialValue[1] == 0x5A
+                ? new InlinePayload(
+                    $"inline byte array {fieldReference.DeclaringType?.FullName}.{fieldReference.Name}",
+                    null,
+                    initialValue)
+                : null;
+        }
+
+        private static bool TryGetStaticStringInitializer(FieldDefinition? field, out string literal)
+        {
+            literal = string.Empty;
+            if (field == null || !field.IsStatic || field.FieldType.FullName != "System.String")
+                return false;
+
+            var cctor = field.DeclaringType?.Methods.FirstOrDefault(static method => method.IsConstructor && method.IsStatic);
+            if (cctor?.HasBody != true)
+                return false;
+
+            var body = cctor.Body.Instructions;
+            for (int i = 1; i < body.Count; i++)
+            {
+                if (body[i].OpCode == OpCodes.Stsfld &&
+                    body[i].Operand is FieldReference stored &&
+                    stored.Resolve() == field &&
+                    body[i - 1].OpCode == OpCodes.Ldstr &&
+                    body[i - 1].Operand is string value)
+                {
+                    literal = value;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// A base64-encoded PE starts with "TVq" (the encoded "MZ" header). Requiring it avoids decoding every
+        /// base64 literal near an assembly load.
+        /// </summary>
+        private static bool IsPlausiblePayloadBase64(string value) =>
+            value.Length >= 128 && value.StartsWith("TVq", StringComparison.Ordinal);
 
         private static bool TryReadBounded(Stream source, long maxBytes, out byte[] data)
         {
@@ -1224,10 +1383,10 @@ namespace MLVScan.Models.Rules
             return true;
         }
 
-        private static ScanFinding CreateEmbeddedChildFinding(string resourceName, ScanFinding innerFinding)
+        private static ScanFinding CreateEmbeddedChildFinding(string sourceKind, string resourceName, ScanFinding innerFinding)
         {
             return new ScanFinding(
-                $"Embedded resource '{resourceName}' -> {innerFinding.Location}",
+                $"{sourceKind} '{resourceName}' -> {innerFinding.Location}",
                 $"Embedded assembly '{resourceName}' finding: {innerFinding.Description}",
                 innerFinding.Severity,
                 innerFinding.CodeSnippet)
@@ -1326,9 +1485,24 @@ namespace MLVScan.Models.Rules
         {
             public ScanFinding Finding { get; set; } = null!;
             public string? ResourceName { get; set; }
+            public InlinePayload? InlinePayload { get; set; }
             public int InstructionIndex { get; set; }
             public LoadOverload Overload { get; set; }
             public int TotalScore { get; set; }
+        }
+
+        private sealed class InlinePayload
+        {
+            public InlinePayload(string label, string? base64Text, byte[]? bytes)
+            {
+                Label = label;
+                Base64Text = base64Text;
+                Bytes = bytes;
+            }
+
+            public string Label { get; }
+            public string? Base64Text { get; }
+            public byte[]? Bytes { get; }
         }
 
         #endregion

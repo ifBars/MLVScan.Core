@@ -35,7 +35,12 @@ public class ThreatFamilyQuarantineTests
         "StorageHub.dll.di",
         "UniverseLib.Mono.dll.di",
         "UnlimitedGraffiti.dll.di",
-        "vortex_backuprtilizer.dll.di"
+        "vortex_backuprtilizer.dll.di",
+        "AASC.dll.di",
+        "BetterSwimming.dll.di",
+        "FortnitePirateToken.dll.di",
+        "MinigunMod.dll.di",
+        "NoSharedMoney.dll.di"
     };
 
     private static readonly string[] NewQuarantineSubFolders =
@@ -96,6 +101,11 @@ public class ThreatFamilyQuarantineTests
     [InlineData("StorageHub.dll.di", "family-webdownload-stage-exec-v3")]
     [InlineData("UnlimitedGraffiti.dll.di", "family-webdownload-stage-exec-v3")]
     [InlineData("vortex_backuprtilizer.dll.di", "family-webdownload-stage-exec-v3")]
+    [InlineData("AASC.dll.di", "family-webdownload-stage-exec-v3")]
+    [InlineData("BetterSwimming.dll.di", "family-webdownload-stage-exec-v3")]
+    [InlineData("FortnitePirateToken.dll.di", "family-webdownload-stage-exec-v3")]
+    [InlineData("MinigunMod.dll.di", "family-webdownload-stage-exec-v3")]
+    [InlineData("NoSharedMoney.dll.di", "family-webdownload-stage-exec-v3")]
     [InlineData(@"malware-clean-with-findings\GUITweaks.dll.di", "family-powershell-iwr-dlbat-v1")]
     [InlineData(@"malware-clean-with-findings\MegaMenu.dll.di", "family-hex-remote-config-tempcmd-stager-v1")]
     [InlineData(@"malware-clean-zero-findings\CopyPasteFilterHotkeys_IL2Cpp.dll.di", "family-hex-remote-config-tempcmd-stager-v1")]
@@ -177,6 +187,33 @@ public class ThreatFamilyQuarantineTests
         variantDisposition.Classification.Should().Be(ThreatDispositionClassification.KnownThreat);
         behaviorOnly.Classification.Should().Be(ThreatDispositionClassification.Suspicious);
         behaviorOnly.BlockingRecommended.Should().BeTrue();
+    }
+
+    [SkippableTheory]
+    [InlineData("AASC.dll.di")]
+    [InlineData("BetterSwimming.dll.di")]
+    [InlineData("FortnitePirateToken.dll.di")]
+    [InlineData("MinigunMod.dll.di")]
+    [InlineData("NoSharedMoney.dll.di")]
+    public void Scan_InlineBase64StagerSample_ShouldMatchFamilyFromEmbeddedPayloadBehaviorWithoutItsKnownHash(
+        string filename)
+    {
+        var path = GetSamplePath(filename);
+        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
+        var findings = scanner.Scan(path).ToList();
+        var familyMatches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
+        var disposition = new ThreatDispositionClassifier().Classify(findings, familyMatches);
+
+        findings.Should().Contain(finding =>
+            finding.RuleId == "CoordinatedPayloadDeliveryRule" &&
+            finding.Location.StartsWith("Inline payload 'inline base64 literal'", StringComparison.Ordinal) &&
+            finding.Description.Contains("same staged path", StringComparison.Ordinal));
+        familyMatches.Should().Contain(match =>
+            match.FamilyId == "family-webdownload-stage-exec-v3" &&
+            match.VariantId == "webdownload-staged-exe-direct-launch" &&
+            !match.ExactHashMatch);
+        disposition.Classification.Should().Be(ThreatDispositionClassification.KnownThreat);
+        disposition.BlockingRecommended.Should().BeTrue();
     }
 
     [SkippableTheory]
