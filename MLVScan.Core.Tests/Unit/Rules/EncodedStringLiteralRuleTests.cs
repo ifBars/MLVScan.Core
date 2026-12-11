@@ -45,6 +45,11 @@ public class EncodedStringLiteralRuleTests
     [InlineData("72.101.108.108.111.32.87.111.114.108.100", true)] // dot-separated
     [InlineData("72`101`108`108`111`32`87`111`114`108`100", true)] // backtick-separated
     [InlineData("72_101_108_108_111_32_87_111_114_108_100", true)] // underscore-separated
+    [InlineData("72,101,108,108,111,32,87,111,114,108,100", true)] // comma-separated (char-code CSV helpers)
+    [InlineData("72;101;108;108;111;32;87;111;114;108;100", true)] // semicolon-separated
+    [InlineData("72|101|108|108|111|32|87|111|114|108|100", true)] // pipe-separated
+    [InlineData("72 101 108 108 111 32 87 111 114 108 100", true)] // space-separated
+    [InlineData("72,101-108,108-111,32,87,111,114,108,100", false)] // mixed separators
     [InlineData("Hello World", false)] // plain text
     [InlineData("72-101-108", false)] // too short (less than 10 segments)
     [InlineData("abc-def-ghi-jkl-mno-pqr-stu-vwx-yz1-234-567", false)] // non-numeric
@@ -68,6 +73,46 @@ public class EncodedStringLiteralRuleTests
         var result = EncodedStringLiteralRule.DecodeNumericString(encoded);
 
         result.Should().Be("Hello");
+    }
+
+    [Theory]
+    [InlineData("112,111,119,101,114,115,104,101,108,108,46,101,120,101")]
+    [InlineData("112;111;119;101;114;115;104;101;108;108;46;101;120;101")]
+    [InlineData("112|111|119|101|114|115|104|101|108|108|46|101|120|101")]
+    [InlineData("112 111 119 101 114 115 104 101 108 108 46 101 120 101")]
+    public void DecodeNumericString_AlternateSeparators_DecodesCorrectly(string encoded)
+    {
+        EncodedStringLiteralRule.DecodeNumericString(encoded).Should().Be("powershell.exe");
+    }
+
+    [Fact]
+    public void AnalyzeStringLiteral_CommaSeparatedProcessTypeName_ReturnsFinding()
+    {
+        var literal = string.Join(",", "System.Diagnostics.ProcessStartInfo, System".Select(static c => (int)c));
+        var method = CreateHostMethod();
+
+        _rule.AnalyzeStringLiteral(literal, method, 0)
+            .Should().ContainSingle(finding => finding.Description.Contains("System.Diagnostics.ProcessStartInfo"));
+    }
+
+    [Fact]
+    public void AnalyzeStringLiteral_CommaSeparatedBenignNumbers_ReturnsNoFinding()
+    {
+        var method = CreateHostMethod();
+
+        _rule.AnalyzeStringLiteral("10,20,30,40,50,60,70,80,90,100,110,120", method, 0)
+            .Should().BeEmpty();
+    }
+
+    private static MethodDefinition CreateHostMethod()
+    {
+        var module = ModuleDefinition.CreateModule("EncodedHost", ModuleKind.Dll);
+        var type = new TypeDefinition("Test", "Host", TypeAttributes.Public, module.TypeSystem.Object);
+        module.Types.Add(type);
+        var method = new MethodDefinition("Run", MethodAttributes.Public | MethodAttributes.Static,
+            module.TypeSystem.Void);
+        type.Methods.Add(method);
+        return method;
     }
 
     [Fact]

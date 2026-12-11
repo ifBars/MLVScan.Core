@@ -26,6 +26,11 @@ namespace MLVScan.Models.Rules
         private static readonly Regex UnderscoreSeparatedPattern =
             new Regex(@"^\d{2,3}(_\d{2,3}){10,}$", RegexOptions.Compiled);
 
+        // Char-code lists decoded by split-and-cast helpers commonly use these separators.
+        private static readonly Regex AlternateSeparatedPattern =
+            new Regex(@"^\d{2,3}(?:(?:,\d{2,3}){10,}|(?:;\d{2,3}){10,}|(?:\|\d{2,3}){10,}|(?: \d{2,3}){10,})$",
+                RegexOptions.Compiled);
+
         private static readonly string[] SuspiciousKeywords =
         {
             "Process", "ProcessStartInfo", "powershell", "cmd.exe", "Start", "Execute", "Shell", ".ps1", ".bat",
@@ -202,7 +207,8 @@ namespace MLVScan.Models.Rules
             return DashSeparatedPattern.IsMatch(literal) ||
                    DotSeparatedPattern.IsMatch(literal) ||
                    BacktickSeparatedPattern.IsMatch(literal) ||
-                   UnderscoreSeparatedPattern.IsMatch(literal);
+                   UnderscoreSeparatedPattern.IsMatch(literal) ||
+                   AlternateSeparatedPattern.IsMatch(literal);
         }
 
         public static string DecodeNumericString(string encoded)
@@ -216,6 +222,14 @@ namespace MLVScan.Models.Rules
                     delimiter = '`';
                 else if (encoded.Contains('_'))
                     delimiter = '_';
+                else if (encoded.Contains(','))
+                    delimiter = ',';
+                else if (encoded.Contains(';'))
+                    delimiter = ';';
+                else if (encoded.Contains('|'))
+                    delimiter = '|';
+                else if (encoded.Contains(' '))
+                    delimiter = ' ';
 
                 var parts = encoded.Split(delimiter);
                 var decoded = new char[parts.Length];

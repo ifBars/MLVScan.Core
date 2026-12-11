@@ -127,6 +127,17 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
                         evidence));
                 }
             }
+
+            foreach (var method in methods)
+            {
+                if (TryFindReflectiveHiddenScriptLaunch(method, literals, out var reflectiveEvidence))
+                {
+                    findings.Add(CreateFinding(
+                        $"{method.DeclaringType.FullName}.{method.Name}",
+                        "Detected a downloaded script staged in TEMP and launched through a reflectively constructed hidden process.",
+                        reflectiveEvidence));
+                }
+            }
         }
 
         return findings;
@@ -412,6 +423,246 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
         bool producesText = instructions.Any(static instruction =>
             instruction.Operand is MethodReference called && IsTextDecode(called));
         return transformsBytes && producesText;
+    }
+
+    private static readonly string[] ScriptHosts =
+        ["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "powershell"];
+
+    /// <summary>
+    /// Matches a method that downloads a file to a TEMP-derived path, then reuses that path while
+    /// building and starting a hidden script-host process entirely through reflection
+    /// (<c>Type.GetType</c>, <c>Activator.CreateInstance</c>, <c>MethodBase.Invoke</c>). Type,
+    /// member and argument names may be hidden as char-code lists or Base64.
+    /// </summary>
+    private static bool TryFindReflectiveHiddenScriptLaunch(
+        MethodDefinition method,
+        IReadOnlyList<string> namespaceLiterals,
+        out IReadOnlyList<string> evidence)
+    {
+        evidence = [];
+        var instructions = method.Body.Instructions;
+        var called = instructions
+            .Select(static instruction => instruction.Operand as MethodReference)
+            .Where(static reference => reference != null)
+            .Cast<MethodReference>()
+            .ToList();
+        if (!CallsTempPath(method) ||
+            !called.Any(IsReflectiveTypeLookup) ||
+            !called.Any(static reference =>
+                reference.DeclaringType?.FullName == "System.Activator" && reference.Name == "CreateInstance") ||
+            !called.Any(IsReflectiveInvoke))
+        {
+            return false;
+        }
+
+        if (!TryFindStagedPathReuse(method, out var download))
+        {
+            return false;
+        }
+
+        var plainText = new List<string>();
+        var decodedText = new List<string>();
+        foreach (var literal in instructions
+                     .Where(static instruction => instruction.OpCode == OpCodes.Ldstr)
+                     .Select(static instruction => instruction.Operand as string)
+                     .Where(static literal => !string.IsNullOrWhiteSpace(literal))
+                     .Cast<string>())
+        {
+            plainText.Add(literal);
+            if (TryDecodeHiddenLiteral(literal, out var decoded))
+            {
+                decodedText.Add(decoded);
+            }
+        }
+
+        var allText = plainText.Concat(decodedText).ToList();
+        var host = ScriptHosts.FirstOrDefault(candidate =>
+            allText.Any(text => Contains(text, candidate)));
+        bool targetsProcess = allText.Any(static text => Contains(text, "System.Diagnostics.Process"));
+        bool concealed = allText.Any(static text =>
+            Contains(text, "WindowStyle Hidden") ||
+            Contains(text, "-w hidden") ||
+            Contains(text, "CreateNoWindow"));
+        if (host == null || !targetsProcess || !concealed)
+        {
+            return false;
+        }
+
+        bool namesHidden = decodedText.Any(static text => Contains(text, "System.Diagnostics.Process")) ||
+                           decodedText.Any(text => Contains(text, host));
+        var lines = new List<string>
+        {
+            $"download: {download.DeclaringType?.FullName}.{download.Name} into a TEMP-staged path",
+            "launch: Type.GetType + Activator.CreateInstance + MethodBase.Invoke on System.Diagnostics.Process with the same staged path",
+            $"host: {host}",
+            "concealment: hidden window",
+            namesHidden
+                ? "names: process type, host and arguments decoded from encoded literals"
+                : "names: plain literals"
+        };
+        var deadDrop = DescribeBlockchainDeadDrop(namespaceLiterals);
+        if (deadDrop != null)
+        {
+            lines.Add(deadDrop);
+        }
+
+        evidence = lines;
+        return true;
+    }
+
+    private static bool IsReflectiveTypeLookup(MethodReference method) =>
+        method.Name == "GetType" &&
+        method.Parameters.Count >= 1 &&
+        method.Parameters[0].ParameterType.FullName == "System.String" &&
+        (method.DeclaringType?.FullName == "System.Type" ||
+         method.DeclaringType?.FullName == "System.Reflection.Assembly" ||
+         method.DeclaringType?.FullName == "System.Reflection.Module");
+
+    private static bool IsReflectiveInvoke(MethodReference method) =>
+        method.Name == "Invoke" &&
+        (method.DeclaringType?.FullName == "System.Reflection.MethodBase" ||
+         method.DeclaringType?.FullName == "System.Reflection.MethodInfo");
+
+    /// <summary>
+    /// Finds a direct file download, or a network read written with <c>File.WriteAll*</c>, whose
+    /// destination is a local that the method loads again before a later reflective call.
+    /// </summary>
+    private static bool TryFindStagedPathReuse(MethodDefinition method, out MethodReference download)
+    {
+        download = null!;
+        var instructions = method.Body.Instructions;
+        bool readsNetwork = instructions.Any(static instruction =>
+            instruction.Operand is MethodReference called && IsNetworkRead(called));
+        var helper = new DataFlowInstructionHelper(instructions);
+        for (var index = 0; index < instructions.Count; index++)
+        {
+            if (instructions[index].Operand is not MethodReference sink)
+            {
+                continue;
+            }
+
+            int pathArgument;
+            if (IsDirectFileDownload(sink) && sink.Parameters.Count >= 2)
+            {
+                pathArgument = 1;
+            }
+            else if (readsNetwork &&
+                     sink.DeclaringType?.FullName == "System.IO.File" &&
+                     sink.Name.StartsWith("WriteAll", StringComparison.Ordinal) &&
+                     sink.Parameters.Count >= 2)
+            {
+                pathArgument = 0;
+            }
+            else
+            {
+                continue;
+            }
+
+            if (!helper.TryGetCallArgumentProducerIndex(instructions, index, sink, pathArgument, out var producer) ||
+                !instructions[producer].TryGetLocalIndex(out var stagedLocal))
+            {
+                continue;
+            }
+
+            for (var reuse = index + 1; reuse < instructions.Count; reuse++)
+            {
+                if (!instructions[reuse].TryGetLocalIndex(out var local) || local != stagedLocal)
+                {
+                    continue;
+                }
+
+                bool feedsReflection = instructions
+                    .Skip(reuse + 1)
+                    .Any(static instruction =>
+                        instruction.Operand is MethodReference called &&
+                        (IsReflectiveInvoke(called) ||
+                         (called.DeclaringType?.FullName == "System.Reflection.PropertyInfo" &&
+                          called.Name == "SetValue")));
+                if (feedsReflection)
+                {
+                    download = sink;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Decodes char-code lists (any single separator) and Base64 text when the result is printable.
+    /// </summary>
+    private static bool TryDecodeHiddenLiteral(string literal, out string decoded)
+    {
+        decoded = string.Empty;
+        if (literal.Length < 8 || literal.Length > 8192)
+        {
+            return false;
+        }
+
+        if (char.IsDigit(literal[0]))
+        {
+            var separator = literal.FirstOrDefault(static c => !char.IsDigit(c));
+            if (separator != default)
+            {
+                var tokens = literal.Split(separator);
+                if (tokens.Length >= 4)
+                {
+                    var chars = new char[tokens.Length];
+                    for (var index = 0; index < tokens.Length; index++)
+                    {
+                        if (!int.TryParse(tokens[index], out var code) || code < 32 || code > 126)
+                        {
+                            return false;
+                        }
+
+                        chars[index] = (char)code;
+                    }
+
+                    decoded = new string(chars);
+                    return true;
+                }
+            }
+        }
+
+        if (literal.Length % 4 != 0 || literal.Any(static c =>
+                !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                  c == '+' || c == '/' || c == '=')))
+        {
+            return false;
+        }
+
+        try
+        {
+            var text = Encoding.UTF8.GetString(Convert.FromBase64String(literal));
+            if (text.Length >= 4 && text.All(static c => c >= 32 && c <= 126))
+            {
+                decoded = text;
+                return true;
+            }
+        }
+        catch (FormatException)
+        {
+        }
+
+        return false;
+    }
+
+    private static string? DescribeBlockchainDeadDrop(IReadOnlyList<string> literals)
+    {
+        if (literals.Any(static literal => Contains(literal, "getSignaturesForAddress")) &&
+            literals.Any(static literal => Contains(literal, "getTransaction")))
+        {
+            return "blockchain dead-drop: Solana RPC getSignaturesForAddress/getTransaction memo lookup resolves the payload host";
+        }
+
+        if (literals.Any(static literal => literal.Equals("eth_call", StringComparison.OrdinalIgnoreCase) ||
+                                           Contains(literal, "\"eth_call\"")))
+        {
+            return "blockchain dead-drop: EVM eth_call lookup resolves the payload host";
+        }
+
+        return null;
     }
 
     private static bool CallsTempPath(MethodDefinition method) =>

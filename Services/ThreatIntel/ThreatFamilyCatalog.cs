@@ -108,7 +108,9 @@ internal static partial class ThreatFamilyCatalog
                 "afae55ded392e008e773e2acc86f3647cdd19897f3606d2cecc4405094d76d14",
                 "58dfa9601a668cdeaf08b83abf3be545a0295ba2b37f08280cb0622e67531df3",
                 "d5403d087e530d8bfc4ba9d0320fa071d19011e059b5026b9366d2c3c904e319",
-                "b5303efb69e67af626b6aa2fa2297326e3d4b0897cf3eb857bf1c3d541c05bb9"
+                "b5303efb69e67af626b6aa2fa2297326e3d4b0897cf3eb857bf1c3d541c05bb9",
+                // 2026-12 Nexus: Solana memo dead-drop, TEMP .ps1 launched through reflective Process.Start
+                "a6b2ef6c3aaf4621951f35cd06b85154170b7435acd7f15610bcc4d702bbb7b4"
             ],
             Variants =
             [
@@ -143,6 +145,14 @@ internal static partial class ThreatFamilyCatalog
                     Summary = "Writes downloaded executable bytes to disk and launches the same staged path, regardless of the staging directory.",
                     Confidence = 0.97,
                     Matcher = MatchWebDownloadStagedExecutable
+                },
+                new ThreatFamilyVariantDefinition
+                {
+                    VariantId = "webdownload-temp-script-reflective-hidden-launch",
+                    DisplayName = "Web download -> temp script -> reflective hidden launch",
+                    Summary = "Downloads a script into TEMP and starts a hidden script host on that same path through reflection, hiding the process type and arguments from static API lists.",
+                    Confidence = 0.96,
+                    Matcher = MatchWebDownloadTempScriptReflectiveLaunch
                 },
                 new ThreatFamilyVariantDefinition
                 {

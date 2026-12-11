@@ -133,6 +133,29 @@ internal static partial class ThreatFamilyCatalog
         };
     }
 
+    private static ThreatFamilyVariantMatch? MatchWebDownloadTempScriptReflectiveLaunch(
+        ThreatFamilyAnalysisContext context)
+    {
+        var coordinatedFinding = context.FindFinding(
+            "CoordinatedPayloadDeliveryRule", "downloaded script staged in TEMP", "reflectively constructed hidden process");
+        if (coordinatedFinding == null)
+        {
+            return null;
+        }
+
+        return new ThreatFamilyVariantMatch
+        {
+            MatchedRules = context.BuildMatchedRules("CoordinatedPayloadDeliveryRule"),
+            Evidence =
+            [
+                context.CreateRuleEvidence("rule",
+                    "Download to a TEMP path reused by a reflective hidden script-host launch", coordinatedFinding),
+                Evidence("staging", "TEMP script payload"),
+                Evidence("execution", "reflective Process.Start with a hidden window")
+            ]
+        };
+    }
+
     private static ThreatFamilyVariantMatch? MatchWebDownloadStageExecute(ThreatFamilyAnalysisContext context)
     {
         var dataFlow = context.FindDataFlow(DataFlowPattern.DownloadAndExecute);

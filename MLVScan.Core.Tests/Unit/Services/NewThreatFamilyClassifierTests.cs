@@ -33,6 +33,24 @@ public class NewThreatFamilyClassifierTests
     }
 
     [Fact]
+    public void Classify_ReflectiveHiddenScriptLaunch_ReturnsWebDownloadVariant()
+    {
+        var findings = new[]
+        {
+            Finding(
+                "CoordinatedPayloadDeliveryRule",
+                "Detected a downloaded script staged in TEMP and launched through a reflectively constructed hidden process.")
+        };
+
+        var matches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
+
+        matches.Should().ContainSingle(match =>
+            match.FamilyId == "family-webdownload-stage-exec-v3" &&
+            match.VariantId == "webdownload-temp-script-reflective-hidden-launch" &&
+            match.MatchKind == ThreatMatchKind.BehaviorVariant);
+    }
+
+    [Fact]
     public void Classify_ArchiveUpdaterWithoutAutorun_DoesNotReturnPawnsFamily()
     {
         var findings = new[]

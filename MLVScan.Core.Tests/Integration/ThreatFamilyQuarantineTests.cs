@@ -40,7 +40,8 @@ public class ThreatFamilyQuarantineTests
         "BetterSwimming.dll.di",
         "FortnitePirateToken.dll.di",
         "MinigunMod.dll.di",
-        "NoSharedMoney.dll.di"
+        "NoSharedMoney.dll.di",
+        "BetterWalkersHotScenes.dll.di"
     };
 
     private static readonly string[] NewQuarantineSubFolders =
@@ -106,6 +107,7 @@ public class ThreatFamilyQuarantineTests
     [InlineData("FortnitePirateToken.dll.di", "family-webdownload-stage-exec-v3")]
     [InlineData("MinigunMod.dll.di", "family-webdownload-stage-exec-v3")]
     [InlineData("NoSharedMoney.dll.di", "family-webdownload-stage-exec-v3")]
+    [InlineData("BetterWalkersHotScenes.dll.di", "family-webdownload-stage-exec-v3")]
     [InlineData(@"malware-clean-with-findings\GUITweaks.dll.di", "family-powershell-iwr-dlbat-v1")]
     [InlineData(@"malware-clean-with-findings\MegaMenu.dll.di", "family-hex-remote-config-tempcmd-stager-v1")]
     [InlineData(@"malware-clean-zero-findings\CopyPasteFilterHotkeys_IL2Cpp.dll.di", "family-hex-remote-config-tempcmd-stager-v1")]
@@ -211,6 +213,30 @@ public class ThreatFamilyQuarantineTests
         familyMatches.Should().Contain(match =>
             match.FamilyId == "family-webdownload-stage-exec-v3" &&
             match.VariantId == "webdownload-staged-exe-direct-launch" &&
+            !match.ExactHashMatch);
+        disposition.Classification.Should().Be(ThreatDispositionClassification.KnownThreat);
+        disposition.BlockingRecommended.Should().BeTrue();
+    }
+
+    [SkippableFact]
+    public void Scan_SolanaDeadDropReflectiveScriptLauncher_ShouldMatchFamilyWithoutItsKnownHash()
+    {
+        var path = GetSamplePath("BetterWalkersHotScenes.dll.di");
+        var findings = new AssemblyScanner(RuleFactory.CreateDefaultRules()).Scan(path).ToList();
+        var familyMatches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
+        var disposition = new ThreatDispositionClassifier().Classify(findings, familyMatches);
+
+        findings.Should().Contain(finding =>
+            finding.RuleId == "CoordinatedPayloadDeliveryRule" &&
+            finding.Description.Contains("reflectively constructed", StringComparison.Ordinal) &&
+            finding.CodeSnippet.Contains("powershell.exe", StringComparison.Ordinal) &&
+            finding.CodeSnippet.Contains("blockchain dead-drop", StringComparison.Ordinal));
+        findings.Should().Contain(finding =>
+            finding.RuleId == "EncodedStringLiteralRule" &&
+            finding.Description.Contains("System.Diagnostics.ProcessStartInfo", StringComparison.Ordinal));
+        familyMatches.Should().Contain(match =>
+            match.FamilyId == "family-webdownload-stage-exec-v3" &&
+            match.VariantId == "webdownload-temp-script-reflective-hidden-launch" &&
             !match.ExactHashMatch);
         disposition.Classification.Should().Be(ThreatDispositionClassification.KnownThreat);
         disposition.BlockingRecommended.Should().BeTrue();
