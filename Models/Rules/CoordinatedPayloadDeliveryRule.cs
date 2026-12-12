@@ -916,9 +916,21 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
         out (MethodDefinition Method, MethodReference Called) remoteTextCall,
         out ScanFinding shellFinding)
     {
+        remoteTextCall = default;
+        shellFinding = null!;
+        if (processFindings.Count == 0)
+            return false;
+
+        var namespaceSource = calls.FirstOrDefault(call => IsNetworkTextRead(call.Called));
+        if (namespaceSource.Called == null)
+            return false;
+
+        // Both paths require a network source. Group once, preserving the original
+        // finding and method order when several sources could supply the evidence.
+        var callsByMethod = calls.ToLookup(static call => call.Method);
         foreach (var finding in processFindings)
         {
-            foreach (var methodGroup in calls.GroupBy(static call => call.Method))
+            foreach (var methodGroup in callsByMethod)
             {
                 if (!FindingBelongsToMethod(finding, methodGroup.Key) ||
                     !methodGroup.Any(call => IsProcessStart(call.Called)) ||
@@ -944,17 +956,14 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
         // Compiler-generated async state machines can make a retained ProcessStart location
         // diverge from Cecil's method identity. Keep the correlation namespace-scoped, but
         // still require the complete remote-text, transform, fragmented-shell, and hidden-launch chain.
-        var structuralLauncher = calls
-            .GroupBy(static call => call.Method)
+        var structuralLauncher = callsByMethod
             .FirstOrDefault(group =>
                 group.Any(call => IsProcessStart(call.Called)) &&
                 IsFragmentedHiddenShellLauncher(group.Key, group));
-        var namespaceSource = calls.FirstOrDefault(call => IsNetworkTextRead(call.Called));
         var namespaceFinding = processFindings.FirstOrDefault(finding =>
             Contains(finding.Description, "CreateNoWindow=true") ||
             Contains(finding.Description, "WindowStyle=Hidden"));
         if (structuralLauncher != null &&
-            namespaceSource.Called != null &&
             namespaceFinding != null &&
             calls.Any(call => IsRemoteTextTransform(call.Called)))
         {
@@ -963,8 +972,6 @@ public sealed class CoordinatedPayloadDeliveryRule : IScanRule
             return true;
         }
 
-        remoteTextCall = default;
-        shellFinding = null!;
         return false;
     }
 

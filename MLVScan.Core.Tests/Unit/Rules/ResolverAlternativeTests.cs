@@ -233,6 +233,35 @@ public class ResolverAlternativeTests
         ResolveArgument(caller).Should().Contain(Dangerous).And.Contain("benign.exe").And.Contain("ambiguous");
     }
 
+    [Fact]
+    public void ArgumentProducers_KeepHandlerAndNormalEntryPathsSeparate()
+    {
+        using var assembly = CreateAssembly(out var type);
+        var sink = Method(type, "Accept", assembly.MainModule.TypeSystem.Void);
+        sink.Parameters.Add(new ParameterDefinition(assembly.MainModule.TypeSystem.String));
+        var caller = Method(type, "Run", assembly.MainModule.TypeSystem.Void);
+        var il = caller.Body.GetILProcessor();
+        il.Emit(OpCodes.Ret);
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ldstr, "from handler");
+        il.Emit(OpCodes.Call, sink);
+        il.Emit(OpCodes.Ret);
+        var body = caller.Body.Instructions;
+        var handler = new ExceptionHandler(ExceptionHandlerType.Catch) { HandlerStart = body[1] };
+        var unrelated = new ExceptionHandler(ExceptionHandlerType.Catch) { HandlerStart = body[4] };
+
+        for (var i = 0; i < 2; i++)
+        {
+            InstructionValueResolver.TryResolveCallArgumentProducerIndex(sink, body, 3, 0, [handler], out var index)
+                .Should().BeTrue();
+            index.Should().Be(2);
+            InstructionValueResolver.TryResolveCallArgumentProducerIndex(sink, body, 3, 0, out _).Should().BeFalse();
+        }
+
+        InstructionValueResolver.TryResolveCallArgumentProducerIndex(sink, body, 3, 0, [unrelated], out _)
+            .Should().BeFalse();
+    }
+
     private static string ResolveArgument(MethodDefinition caller)
     {
         var sink = caller.Module.ImportReference(typeof(System.Diagnostics.Process).GetMethod("Start", [typeof(string)])!);

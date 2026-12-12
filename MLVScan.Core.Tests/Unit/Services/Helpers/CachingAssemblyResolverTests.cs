@@ -68,6 +68,49 @@ public class CachingAssemblyResolverTests
         inner.Calls.Should().Be(2);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ResolveMethod_MissingDependencyPreservesRequiredAndOptionalCalls(bool optionalFirst)
+    {
+        var inner = new CountingResolver(resolved: null);
+        using var resolver = new CachingAssemblyResolver(inner);
+        using var module = ModuleDefinition.CreateModule("Caller", new ModuleParameters { AssemblyResolver = resolver });
+        var scope = new AssemblyNameReference("Absent", new Version(1, 0));
+        var type = new TypeReference("Example", "Library", module, scope);
+        var call = new MethodReference("Run", module.TypeSystem.Void, type);
+        var required = () => CachingAssemblyResolver.ResolveMethod(call);
+
+        if (optionalFirst)
+            CachingAssemblyResolver.ResolveMethod(call, allowMissing: true).Should().BeNull();
+
+        required.Should().Throw<AssemblyResolutionException>().Which.AssemblyReference.Should().BeSameAs(scope);
+        CachingAssemblyResolver.ResolveMethod(call, allowMissing: true).Should().BeNull();
+        inner.Calls.Should().Be(1);
+
+        var local = new TypeDefinition("Example", "Library", TypeAttributes.Public);
+        module.Types.Add(local);
+        var target = new MethodDefinition("Run", MethodAttributes.Static, module.TypeSystem.Void);
+        local.Methods.Add(target);
+        var sameName = new MethodReference("Run", module.TypeSystem.Void, local);
+        CachingAssemblyResolver.ResolveMethod(sameName).Should().BeSameAs(target);
+    }
+
+    [Fact]
+    public void ResolveMethod_FailureWithoutAssemblyReference_StillThrowsForRequiredCalls()
+    {
+        var inner = new CountingResolver(resolved: null, failWith: () => new AssemblyResolutionException(null));
+        using var resolver = new CachingAssemblyResolver(inner);
+        using var module = ModuleDefinition.CreateModule("Caller", new ModuleParameters { AssemblyResolver = resolver });
+        var type = new TypeReference("Example", "Library", module, new AssemblyNameReference("Absent", new Version(1, 0)));
+        var call = new MethodReference("Run", module.TypeSystem.Void, type);
+
+        CachingAssemblyResolver.ResolveMethod(call, allowMissing: true).Should().BeNull();
+        var required = () => CachingAssemblyResolver.ResolveMethod(call);
+        required.Should().Throw<AssemblyResolutionException>();
+        inner.Calls.Should().Be(1);
+    }
+
     private sealed class CountingResolver : IAssemblyResolver
     {
         private readonly AssemblyDefinition? _resolved;

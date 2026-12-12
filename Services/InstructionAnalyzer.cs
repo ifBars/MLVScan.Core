@@ -33,8 +33,8 @@ namespace MLVScan.Services
             "ByteArrayManipulationRule"
         };
 
-        private readonly IReadOnlyList<IScanRule> _rules;
-        private readonly IReadOnlyList<IScanRule> _contextualPatternRules;
+        private readonly IScanRule[] _rules;
+        private readonly IScanRule[] _contextualPatternRules;
         private readonly SignalTracker _signalTracker;
         private readonly ReflectionDetector _reflectionDetector;
         private readonly StringPatternDetector _stringPatternDetector;
@@ -372,7 +372,11 @@ namespace MLVScan.Services
                                     $"{method.DeclaringType?.FullName}.{method.Name}:{instruction.Offset}",
                                     description,
                                     rule.Severity,
-                                    snippet) { SourceInstruction = instruction, Attributes = findingAttributes }.WithRuleMetadata(rule);
+                                    snippet)
+                                {
+                                    SourceInstruction = InstructionIdentity.For(instruction),
+                                    Attributes = findingAttributes
+                                }.WithRuleMetadata(rule);
                                 if (HasEquivalentFinding(result.Findings, finding))
                                 {
                                     continue;
@@ -416,7 +420,10 @@ namespace MLVScan.Services
                 }
                 catch (Exception)
                 {
-                    // Skip instruction if it can't be properly analyzed
+                    // Skip instruction if it can't be properly analyzed.
+                    // This also swallows RegexMatchTimeoutException. Several rule regexes use a
+                    // 100 ms wall-clock timeout, so a heavily loaded host can drop a finding
+                    // without any diagnostic. See docs/test-suite-notes.md.
                 }
             }
 

@@ -18,6 +18,11 @@ namespace MLVScan.Models.Rules.Helpers
         private static readonly ConditionalWeakTable<
             Mono.Collections.Generic.Collection<Instruction>, CallArgumentProducerMapCache> CallArgumentProducerMaps = new();
 
+        // Calls with and without exception edges alternate on the same body. Keep both
+        // maps alive with the instructions instead of evicting one on each switch.
+        private static readonly ConditionalWeakTable<
+            Mono.Collections.Generic.Collection<Instruction>, CallArgumentProducerMapCache> HandlerAwareProducerMaps = new();
+
         private static readonly ConditionalWeakTable<
             Mono.Collections.Generic.Collection<Instruction>, Dictionary<Instruction, int>> InstructionIndexMaps = new();
 
@@ -443,10 +448,11 @@ namespace MLVScan.Models.Rules.Helpers
             if (!TryBuildExceptionalTargets(instructions, exceptionHandlers, out var exceptionTargets))
                 return false;
 
-            var instructionIndexes = InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
+            var instructionIndexes = GetInstructionIndexes(instructions);
 
             var pending = new Queue<(int Index, bool Executed)>();
-            var visited = new HashSet<(int Index, bool Executed)>();
+            // Each instruction can be reached before or after the candidate has executed.
+            var visited = new byte[instructions.Count];
             pending.Enqueue((0, false));
             foreach (var handler in exceptionHandlers)
             {
@@ -470,8 +476,13 @@ namespace MLVScan.Models.Rules.Helpers
             while (pending.Count > 0)
             {
                 var current = pending.Dequeue();
-                if (current.Index < 0 || current.Index >= instructions.Count || !visited.Add(current))
+                if (current.Index < 0 || current.Index >= instructions.Count)
                     continue;
+
+                byte state = current.Executed ? (byte)2 : (byte)1;
+                if ((visited[current.Index] & state) != 0)
+                    continue;
+                visited[current.Index] |= state;
 
                 if (current.Index == useIndex)
                 {
@@ -535,7 +546,7 @@ namespace MLVScan.Models.Rules.Helpers
                 return true;
             }
 
-            var instructionIndexes = InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
+            var instructionIndexes = GetInstructionIndexes(instructions);
             var pending = new Queue<(int Index, bool CandidateSeen)>();
             var visited = new HashSet<(int Index, bool CandidateSeen)>();
             pending.Enqueue((startIndex, startIndex == candidateIndex));
@@ -602,7 +613,7 @@ namespace MLVScan.Models.Rules.Helpers
                 }
 
                 const int maxExceptionalEdges = 4096;
-                var instructionIndexes = InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
+                var instructionIndexes = GetInstructionIndexes(instructions);
                 var targetsByInstruction = new Dictionary<int, List<int>>();
                 int exceptionalEdgeCount = 0;
                 bool isValid = true;
@@ -664,7 +675,7 @@ namespace MLVScan.Models.Rules.Helpers
             int startIndex,
             int useIndex)
         {
-            var instructionIndexes = InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
+            var instructionIndexes = GetInstructionIndexes(instructions);
             foreach (var handler in exceptionHandlers)
             {
                 if (handler.HandlerType == ExceptionHandlerType.Catch)
@@ -701,6 +712,10 @@ namespace MLVScan.Models.Rules.Helpers
 
             return false;
         }
+
+        internal static IReadOnlyDictionary<Instruction, int> GetInstructionIndexes(
+            Mono.Collections.Generic.Collection<Instruction> instructions) =>
+            InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
 
         private static Dictionary<Instruction, int> BuildInstructionIndexMap(
             Mono.Collections.Generic.Collection<Instruction> instructions)
@@ -943,7 +958,7 @@ namespace MLVScan.Models.Rules.Helpers
             if (!TryBuildExceptionalTargets(instructions, exceptionHandlers, out var exceptionTargets))
                 return false;
 
-            var instructionIndexes = InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
+            var instructionIndexes = GetInstructionIndexes(instructions);
 
             pending.Enqueue((0, unresolved));
             bool reachedUse = false;
@@ -1041,7 +1056,7 @@ namespace MLVScan.Models.Rules.Helpers
 
             const int maxReachingDefinitions = 64;
             const int maxWorkUnits = 65_536;
-            var instructionIndexes = InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
+            var instructionIndexes = GetInstructionIndexes(instructions);
             var pending = new Queue<(int Index, int DefinitionIndex)>();
             var visited = new HashSet<(int Index, int DefinitionIndex)>();
             var reachingDefinitions = new HashSet<int>();
@@ -1157,7 +1172,7 @@ namespace MLVScan.Models.Rules.Helpers
 
             const int maxReachingDefinitions = 64;
             const int maxWorkUnits = 65_536;
-            var instructionIndexes = InstructionIndexMaps.GetValue(instructions, BuildInstructionIndexMap);
+            var instructionIndexes = GetInstructionIndexes(instructions);
             var pending = new Queue<(int Index, int DefinitionIndex)>();
             var visited = new HashSet<(int Index, int DefinitionIndex)>();
             var reachingDefinitions = new HashSet<int>();
@@ -1460,7 +1475,8 @@ namespace MLVScan.Models.Rules.Helpers
             Mono.Collections.Generic.Collection<Instruction> instructions,
             IReadOnlyList<ExceptionHandler> exceptionHandlers)
         {
-            var cache = CallArgumentProducerMaps.GetValue(instructions, static _ => new CallArgumentProducerMapCache());
+            var maps = exceptionHandlers.Count == 0 ? CallArgumentProducerMaps : HandlerAwareProducerMaps;
+            var cache = maps.GetValue(instructions, static _ => new CallArgumentProducerMapCache());
             lock (cache.Gate)
             {
                 if (!cache.Matches(exceptionHandlers))
@@ -1474,15 +1490,13 @@ namespace MLVScan.Models.Rules.Helpers
             Mono.Collections.Generic.Collection<Instruction> instructions,
             IReadOnlyList<ExceptionHandler> exceptionHandlers)
         {
-            var instructionIndices = new Dictionary<Instruction, int>(instructions.Count);
-            for (int i = 0; i < instructions.Count; i++)
-                instructionIndices[instructions[i]] = i;
+            var instructionIndices = GetInstructionIndexes(instructions);
 
             var producersByCallIndex = new Dictionary<int, CallProducers>();
             var producersByStoreIndex = new Dictionary<int, int>();
             var fieldReceiversByInstructionIndex = new Dictionary<int, int>();
             var arrayIndicesByStoreIndex = new Dictionary<int, int>();
-            var incomingStacks = new Dictionary<int, int[]>();
+            var incomingStacks = new int[instructions.Count][];
             var pending = new Queue<int>();
 
             void EnqueueState(int index, IReadOnlyList<int> state)
@@ -1490,16 +1504,16 @@ namespace MLVScan.Models.Rules.Helpers
                 if (index < 0 || index >= instructions.Count)
                     return;
 
-                var candidate = state.ToArray();
-                if (!incomingStacks.TryGetValue(index, out var existing))
+                var existing = incomingStacks[index];
+                if (existing == null)
                 {
-                    incomingStacks[index] = candidate;
+                    incomingStacks[index] = state.ToArray();
                     pending.Enqueue(index);
                     return;
                 }
 
                 int[] merged;
-                if (existing.Length != candidate.Length)
+                if (existing.Length != state.Count)
                 {
                     merged = Array.Empty<int>();
                 }
@@ -1509,7 +1523,7 @@ namespace MLVScan.Models.Rules.Helpers
                     for (int slot = 0; slot < existing.Length; slot++)
                     {
                         merged[slot] = MergeStackProducerIndexes(instructions, producersByCallIndex,
-                            existing[slot], candidate[slot]);
+                            existing[slot], state[slot]);
                     }
                 }
 
@@ -1544,13 +1558,16 @@ namespace MLVScan.Models.Rules.Helpers
 
             const int maxWorkUnits = 65_536;
             int workUnits = 0;
+            // EnqueueState takes a snapshot, so processing can reuse one scratch stack.
+            var stack = new List<int>();
             while (pending.Count > 0)
             {
                 if (++workUnits > maxWorkUnits)
                     return CallArgumentProducerMap.Empty;
 
                 int i = pending.Dequeue();
-                var stack = new List<int>(incomingStacks[i]);
+                stack.Clear();
+                stack.AddRange(incomingStacks[i]);
                 var instruction = instructions[i];
                 if (IsArrayElementStore(instruction) && stack.Count >= 3)
                 {
@@ -2662,7 +2679,7 @@ namespace MLVScan.Models.Rules.Helpers
             MethodDefinition? resolvedMethod;
             try
             {
-                resolvedMethod = method.Resolve();
+                resolvedMethod = CachingAssemblyResolver.ResolveMethod(method, allowMissing: true);
             }
             catch (Exception)
             {

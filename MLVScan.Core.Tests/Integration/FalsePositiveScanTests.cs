@@ -12,7 +12,7 @@ namespace MLVScan.Core.Tests.Integration;
 /// Integration tests that scan known false positive samples from the FALSE_POSITIVES folder.
 /// Benign samples should remain Clean unless an exact, documented backlog profile states otherwise.
 /// </summary>
-public class FalsePositiveScanTests
+public class FalsePositiveScanTests : IClassFixture<CorpusScans>
 {
     private static readonly HashSet<string> TrackedTopLevelFalsePositiveSamples = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -72,11 +72,13 @@ public class FalsePositiveScanTests
         "XUnity.AutoTranslator.Plugin.Core.dll"
     };
 
+    private readonly CorpusScans _scans;
     private readonly ITestOutputHelper _output;
     private readonly string? _falsePositivesFolder;
 
-    public FalsePositiveScanTests(ITestOutputHelper output)
+    public FalsePositiveScanTests(ITestOutputHelper output, CorpusScans scans)
     {
+        _scans = scans;
         _output = output;
         _falsePositivesFolder = FindFalsePositivesFolder();
     }
@@ -117,7 +119,7 @@ public class FalsePositiveScanTests
         return path;
     }
 
-    private void LogFindings(List<ScanFinding> findings, string sampleName)
+    private void LogFindings(IReadOnlyList<ScanFinding> findings, string sampleName)
     {
         _output.WriteLine($"=== {sampleName} ===");
         _output.WriteLine($"Total findings: {findings.Count}");
@@ -175,7 +177,7 @@ public class FalsePositiveScanTests
     public void Scan_Inkubator_FolderOpeningFallback_ShouldRemainClean()
     {
         var path = GetSamplePath("Inkubator.dll");
-        var findings = new AssemblyScanner(RuleFactory.CreateDefaultRules()).Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
 
         dto.Disposition!.Classification.Should().Be("Clean");
@@ -187,7 +189,7 @@ public class FalsePositiveScanTests
     public void Scan_ButrCrashReport_CompletesWithoutCrossMethodWorkWarning()
     {
         var path = GetSamplePath(@"Nexus Bannerlord/ButterLib-2.12.0/Modules/Bannerlord.ButterLib/bin/Win64_Shipping_Client/BUTR.CrashReport.dll");
-        var findings = new AssemblyScanner(RuleFactory.CreateDefaultRules()).Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
         dto.Input.Sha256Hash.Should().Be("2934404b80fa2506191abe21a822d2992b614e5ec24440bb5a0d40752f6c2b48");
         dto.AnalysisCompleteness.IsComplete.Should().BeTrue();
@@ -207,7 +209,7 @@ public class FalsePositiveScanTests
     public void Scan_BackloggedFalsePositiveSample_ShouldMatchDocumentedLimitation(string relativePath)
     {
         var path = GetSamplePath(relativePath);
-        var findings = new AssemblyScanner(RuleFactory.CreateDefaultRules()).Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
         var entry = FalsePositiveBacklog.Entries[relativePath];
         _output.WriteLine($"BACKLOG {entry.Id}: {entry.Reason}");
@@ -220,8 +222,7 @@ public class FalsePositiveScanTests
     public void Scan_ReviewedNewFalsePositiveSamples_ShouldRemainClean(string filename)
     {
         var path = GetSamplePath(filename);
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
 
         dto.Disposition.Should().NotBeNull();
@@ -254,9 +255,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath(filename);
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, filename);
 
         if (filename is "SaveFileSharing.dll" or "UnlimitedLaundering.dll")
@@ -292,9 +291,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("LethalLizard.ModManager.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "LethalLizard.ModManager.dll");
 
         // Should have no Critical findings - Process.Start is now properly suppressed
@@ -322,9 +319,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("S1APILoader.MelonLoader.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "S1APILoader.MelonLoader.dll");
 
         findings.Should().NotContain(f => f.Severity >= Severity.High,
@@ -348,9 +343,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("CustomTV.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "CustomTV.dll");
 
         findings.Should().NotContain(f => f.RuleId == "SuspiciousLocalVariableRule",
@@ -362,9 +355,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("BoneLibUpdater.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "BoneLibUpdater.dll");
 
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
@@ -380,8 +371,7 @@ public class FalsePositiveScanTests
     public void Scan_DaffysHills_ExactReviewedSample_ShouldBeCleanWithFindingsVisible()
     {
         var path = GetSamplePath("DaffysHills.dll");
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
 
         dto.Disposition.Should().NotBeNull();
@@ -395,8 +385,7 @@ public class FalsePositiveScanTests
     public void Scan_RumbleParty_ExactReviewedSample_ShouldBeCleanWithFindingsVisible()
     {
         var path = GetSamplePath("RumbleParty.dll");
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
 
         dto.Disposition.Should().NotBeNull();
@@ -410,8 +399,7 @@ public class FalsePositiveScanTests
     public void Scan_SideHustle_ShellFilesystemHelpers_ShouldRemainClean()
     {
         var path = GetSamplePath("SideHustle.dll");
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
         dto.Disposition!.Classification.Should().Be("Clean");
         dto.Disposition.BlockingRecommended.Should().BeFalse();
@@ -426,8 +414,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath(relativePath);
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, relativePath);
 
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
@@ -443,9 +430,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("HUB.SmartEmployees.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "HUB.SmartEmployees.dll");
 
         findings.Should().NotContain(f => f.Severity >= Severity.High,
@@ -460,9 +445,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("HUB.TheVeil.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "HUB.TheVeil.dll");
 
         findings.Should().NotContain(f => f.RuleId == "DllImportRule",
@@ -479,9 +462,7 @@ public class FalsePositiveScanTests
             "ModsApp.dll");
         Skip.IfNot(File.Exists(path), "ModsApp bin sample not found in FALSE_POSITIVES folder.");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "s1-modsapp/bin/Debug Mono/netstandard2.1/ModsApp.dll");
 
         findings.Should().NotContain(f => f.Severity >= Severity.High,
@@ -497,12 +478,10 @@ public class FalsePositiveScanTests
     [SkippableFact]
     public void Scan_RegistryLookupLibraries_ShouldNotProduceHighOrCriticalFindings()
     {
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
         foreach (var sample in new[] { "ExIni.dll", "ezTransXP.dll", "LecPowerTranslator15.dll" })
         {
             var path = GetSamplePath(sample);
-            var findings = scanner.Scan(path).ToList();
+            var findings = _scans.Get(path);
             LogFindings(findings, sample);
 
             findings.Should().NotContain(f => f.Severity >= Severity.High,
@@ -515,9 +494,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("XUnity.AutoTranslator.Plugin.Core.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "XUnity.AutoTranslator.Plugin.Core.dll");
 
         findings.Should().NotContain(f => f.Severity >= Severity.High,
@@ -529,9 +506,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("Musicfy.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "Musicfy.dll");
 
         findings.Should().NotContain(f => f.Severity >= Severity.High,
@@ -541,12 +516,10 @@ public class FalsePositiveScanTests
     [SkippableFact]
     public void Scan_NAudioLibraries_ShouldNotProduceHighOrCriticalFindings()
     {
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
         foreach (var sample in new[] { "NAudio.Asio.dll", "NAudio.Core.dll", "AudioImportLib.dll" })
         {
             var path = GetSamplePath(sample);
-            var findings = scanner.Scan(path).ToList();
+            var findings = _scans.Get(path);
             LogFindings(findings, sample);
 
             findings.Should().NotContain(f => f.Severity >= Severity.High,
@@ -572,9 +545,7 @@ public class FalsePositiveScanTests
     {
         var path = GetSamplePath("SimpleSingleplayerRespawn.dll");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         LogFindings(findings, "SimpleSingleplayerRespawn.dll");
 
         findings.Should().BeEmpty(
@@ -628,8 +599,8 @@ public class FalsePositiveScanTests
     public void Scan_AllFalsePositiveSamples_SummaryReport()
     {
         var samples = GetTopLevelFalsePositiveSampleNames();
+        _scans.Prepare(samples.Select(sample => Path.Combine(_falsePositivesFolder!, sample)));
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
         var results = new List<(string Sample, int TotalFindings, int HighSeverity, int LowSeverity, List<string> RulesTriggered)>();
 
         foreach (var sample in samples)
@@ -641,7 +612,7 @@ public class FalsePositiveScanTests
                 continue;
             }
 
-            var findings = scanner.Scan(path).ToList();
+            var findings = _scans.Get(path);
             if (findings.Count > 0)
             {
                 LogFindings(findings, sample);
@@ -732,11 +703,11 @@ public class FalsePositiveScanTests
     public void Scan_AllFalsePositiveAssemblies_ShouldMatchExpectedThreatDispositionBaseline()
     {
         var assemblyPaths = GetAllFalsePositiveAssemblyPaths();
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
+        _scans.Prepare(assemblyPaths);
         var violations = new List<string>();
         foreach (var path in assemblyPaths)
         {
-            var findings = scanner.Scan(path).ToList();
+            var findings = _scans.Get(path);
             var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
             var familyIds = dto.ThreatFamilies?.Select(match => match.FamilyId).ToList() ?? new List<string>();
             var classification = dto.Disposition?.Classification ?? "<missing>";

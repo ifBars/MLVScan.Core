@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using FluentAssertions;
+using MLVScan.Core.Tests.TestUtilities;
 using MLVScan.Core.Tests.TestUtilities.Performance;
 using MLVScan.Services;
 using MLVScan.Services.Diagnostics;
@@ -35,26 +36,30 @@ public class FalsePositiveCorpusPerformanceTests
 
         assemblyPaths.Should().NotBeEmpty("FALSE_POSITIVES should contain benchmark assemblies");
 
-        const int warmupRuns = 1;
+        // Profiling and historical single-scanner timings use the original serial traversal.
+        AppContext.TryGetSwitch("MLVScan.Profiling", out var profiling);
+        var serial = profiling || Environment.GetEnvironmentVariable("MLVSCAN_SERIAL_BENCHMARK") == "1";
         const int measuredRuns = 3;
-        var findingCounts = new List<int>(measuredRuns);
-
-        for (var run = 0; run < warmupRuns; run++)
-        {
-            RunCorpus(falsePositivesFolder!, assemblyPaths, captureProfiles: false);
-        }
-
+        var warmup = RunCorpus(falsePositivesFolder!, assemblyPaths, serial);
+        var runs = new List<CorpusRunResult>(measuredRuns);
         var measurement = PerfMeasurement.Measure("FalsePositiveCorpus", 0, measuredRuns, () =>
         {
-            var runResult = RunCorpus(falsePositivesFolder!, assemblyPaths, captureProfiles: false);
-            findingCounts.Add(runResult.TotalFindings);
+            runs.Add(RunCorpus(falsePositivesFolder!, assemblyPaths, serial));
         });
 
-        var baselineRun = RunCorpus(falsePositivesFolder!, assemblyPaths, captureProfiles: true);
+        foreach (var run in runs)
+        {
+            run.Assemblies.Select(a => (a.Path, a.Findings)).Should().Equal(
+                warmup.Assemblies.Select(a => (a.Path, a.Findings)),
+                "finding counts should be stable for each assembly, even when totals happen to match");
+        }
 
-        findingCounts.Should().OnlyContain(count => count == findingCounts[0],
-            "benchmark runs should produce a stable finding count across the same corpus");
+        // Only the profiling build needs a separate pass to collect phase snapshots.
+        var baselineRun = profiling
+            ? RunCorpus(falsePositivesFolder!, assemblyPaths, serial: true, captureProfiles: true)
+            : runs[^1];
 
+        _output.WriteLine($"Execution: {(serial ? "serial" : "parallel")}");
         _output.WriteLine($"Corpus root: {falsePositivesFolder}");
         _output.WriteLine($"Assemblies scanned: {assemblyPaths.Length}");
         _output.WriteLine($"Baseline findings: {baselineRun.TotalFindings}");
@@ -62,7 +67,7 @@ public class FalsePositiveCorpusPerformanceTests
         _output.WriteLine(
             $"Summary: min={measurement.MinMs} avg={measurement.AverageMs:F1} p95={measurement.P95Ms} max={measurement.MaxMs}");
         _output.WriteLine(
-            $"Average per assembly: {(measurement.AverageMs / assemblyPaths.Length):F1}ms | findings per run: {findingCounts[0]}");
+            $"Wall time per assembly: {(measurement.AverageMs / assemblyPaths.Length):F1}ms | findings per run: {baselineRun.TotalFindings}");
 
         var profileArtifactPath = TryWriteProfileArtifact(falsePositivesFolder!, baselineRun);
         if (profileArtifactPath != null)
@@ -86,30 +91,34 @@ public class FalsePositiveCorpusPerformanceTests
     }
 
     private static CorpusRunResult RunCorpus(string falsePositivesFolder, IReadOnlyList<string> assemblyPaths,
-        bool captureProfiles)
+        bool serial, bool captureProfiles = false)
     {
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
+        var perAssembly = new AssemblyRunResult[assemblyPaths.Count];
         var stopwatch = Stopwatch.StartNew();
-        var perAssembly = new List<AssemblyRunResult>(assemblyPaths.Count);
-        var totalFindings = 0;
 
-        foreach (var assemblyPath in assemblyPaths)
+        void Scan(AssemblyScanner scanner, string path, int index)
         {
             var assemblyStopwatch = Stopwatch.StartNew();
-            var findings = scanner.Scan(assemblyPath).ToList();
+            var count = scanner.Scan(path).Count();
             assemblyStopwatch.Stop();
+            perAssembly[index] = new AssemblyRunResult(Path.GetRelativePath(falsePositivesFolder, path),
+                assemblyStopwatch.ElapsedMilliseconds, count, captureProfiles ? scanner.GetLastProfileSnapshot() : null);
+        }
 
-            var assemblyId = Path.GetRelativePath(falsePositivesFolder, assemblyPath);
-            totalFindings += findings.Count;
-            perAssembly.Add(new AssemblyRunResult(
-                assemblyId,
-                assemblyStopwatch.ElapsedMilliseconds,
-                findings.Count,
-                captureProfiles ? scanner.GetLastProfileSnapshot() : null));
+        if (serial)
+        {
+            var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
+            for (var i = 0; i < assemblyPaths.Count; i++)
+                Scan(scanner, assemblyPaths[i], i);
+        }
+        else
+        {
+            CorpusScans.ForEach(assemblyPaths, (path, i) =>
+                Scan(new AssemblyScanner(RuleFactory.CreateDefaultRules()), path, i));
         }
 
         stopwatch.Stop();
-        return new CorpusRunResult(stopwatch.ElapsedMilliseconds, totalFindings, perAssembly);
+        return new CorpusRunResult(stopwatch.ElapsedMilliseconds, perAssembly.Sum(a => a.Findings), perAssembly);
     }
 
     private static string? TryWriteProfileArtifact(string falsePositivesFolder, CorpusRunResult run)

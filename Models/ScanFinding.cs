@@ -1,7 +1,21 @@
 using MLVScan.Abstractions;
+using Mono.Cecil.Cil;
+using System.Runtime.CompilerServices;
 
 namespace MLVScan.Models
 {
+    // Correlate findings by the exact instruction, without retaining its entire
+    // Cecil module and analysis caches for as long as a report is held.
+    internal sealed class InstructionIdentity
+    {
+        private static readonly ConditionalWeakTable<Instruction, InstructionIdentity> Identities = new();
+
+        private InstructionIdentity() { }
+
+        public static InstructionIdentity For(Instruction instruction) =>
+            Identities.GetValue(instruction, static _ => new InstructionIdentity());
+    }
+
     /// <summary>
     /// Represents a single scan finding emitted by a rule or analysis pass.
     /// </summary>
@@ -79,7 +93,7 @@ namespace MLVScan.Models
 
         // Internal proof from IL analysis; never inferred from user-controlled diagnostic text or DTOs.
         internal bool HasConstrainedRestartEvidence { get; set; }
-        internal Mono.Cecil.Cil.Instruction? SourceInstruction { get; set; }
+        internal InstructionIdentity? SourceInstruction { get; set; }
 
         /// <summary>
         /// Returns a human-readable description of the finding.

@@ -1,3 +1,4 @@
+using MLVScan.Services.Helpers;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -75,7 +76,7 @@ namespace MLVScan.Models.Rules.Helpers
 
             try
             {
-                MethodDefinition? resolved = calledMethod.Resolve();
+                MethodDefinition? resolved = CachingAssemblyResolver.ResolveMethod(calledMethod, allowMissing: true);
                 if (resolved != null && resolved.IsPInvokeImpl)
                 {
                     return true;

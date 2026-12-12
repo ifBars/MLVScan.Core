@@ -74,6 +74,21 @@ public class CoordinatedPayloadDeliveryRuleTests
     }
 
     [Fact]
+    public void PostAnalysisRefine_MultipleProcessFindings_UsesFirstMatchingEvidence()
+    {
+        using var assembly = CreateRemoteTextShellLauncher();
+        const string description = "Target: cmd.exe. Arguments: <dynamic via Replace> [CreateNoWindow=true]";
+        var findings = _rule.PostAnalysisRefine(assembly.MainModule,
+        [
+            ProcessFinding(description + " unrelated", "Test.Sample.Other.Run:42"),
+            ProcessFinding(description + " first match", "Test.Sample.RemoteLauncher.Run:42"),
+            ProcessFinding(description + " later match", "Test.Sample.RemoteLauncher.Run:48")
+        ]);
+
+        findings.Should().ContainSingle().Which.CodeSnippet.Should().Contain("first match");
+    }
+
+    [Fact]
     public void PostAnalysisRefine_RemoteVersionCheckAndVisibleShell_ReturnsNoFinding()
     {
         using var assembly = CreateRemoteTextShellLauncher();

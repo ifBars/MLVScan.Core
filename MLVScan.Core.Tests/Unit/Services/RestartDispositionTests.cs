@@ -63,7 +63,7 @@ public class RestartDispositionTests
         findings.Add(new ScanFinding(restart.Location, "Another launch at a colliding overload location", Severity.Critical)
         {
             RuleId = "ProcessStartRule",
-            SourceInstruction = Instruction.Create(OpCodes.Nop)
+            SourceInstruction = InstructionIdentity.For(Instruction.Create(OpCodes.Nop))
         });
         new ThreatDispositionClassifier().Classify(findings, null).BlockingRecommended.Should().BeTrue();
     }

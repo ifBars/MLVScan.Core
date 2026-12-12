@@ -16,6 +16,9 @@ namespace MLVScan.Services.Helpers
         private readonly IAssemblyResolver _inner;
         private readonly Dictionary<string, AssemblyDefinition?> _results = new(StringComparer.Ordinal);
 
+        private readonly Dictionary<MethodReference,
+            (MethodDefinition? Definition, bool Missing, AssemblyNameReference? Reference)> _methods = new();
+
         public CachingAssemblyResolver(IAssemblyResolver inner)
         {
             _inner = inner ?? throw new ArgumentNullException(nameof(inner));
@@ -47,6 +50,38 @@ namespace MLVScan.Services.Helpers
                 _results[key] = null;
                 throw;
             }
+        }
+
+        // Cecil reuses a reference at many call sites. Key on that object, never its
+        // display name, which could collide across assemblies or overloads.
+        internal static MethodDefinition? ResolveMethod(MethodReference method, bool allowMissing = false)
+        {
+            if (method is MethodDefinition definition)
+                return definition;
+            if (method.Module?.AssemblyResolver is not CachingAssemblyResolver resolver)
+                return method.Resolve();
+
+            if (!resolver._methods.TryGetValue(method, out var result))
+            {
+                try
+                {
+                    result = (method.Resolve(), false, null);
+                }
+                catch (AssemblyResolutionException error)
+                {
+                    // A custom resolver may fail without naming the reference; still remember the failure.
+                    result = (null, true, error.AssemblyReference);
+                }
+
+                resolver._methods[method] = result;
+            }
+
+            // Only callers that already treat missing dependencies as unknown can
+            // use the non-throwing path. Direct rule dispatch relies on the exception.
+            if (result.Missing && !allowMissing)
+                throw new AssemblyResolutionException(result.Reference);
+
+            return result.Definition;
         }
 
         public void Dispose() => _inner.Dispose();

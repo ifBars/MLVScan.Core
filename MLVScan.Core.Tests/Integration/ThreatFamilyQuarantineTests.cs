@@ -1,5 +1,6 @@
 using FluentAssertions;
 using System.Text;
+using MLVScan.Core.Tests.TestUtilities;
 using MLVScan.Models;
 using MLVScan.Models.Dto;
 using MLVScan.Models.ThreatIntel;
@@ -11,7 +12,7 @@ using Xunit.Sdk;
 
 namespace MLVScan.Core.Tests.Integration;
 
-public class ThreatFamilyQuarantineTests
+public class ThreatFamilyQuarantineTests : IClassFixture<CorpusScans>
 {
     private static readonly HashSet<string> TrackedQuarantineSamples = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -72,11 +73,13 @@ public class ThreatFamilyQuarantineTests
         @"BloodAndBanners\bin\Win64_Shipping_Client\BloodAndBanners.dll.di"
     };
 
+    private readonly CorpusScans _scans;
     private readonly ITestOutputHelper _output;
     private readonly string? _quarantineFolder;
 
-    public ThreatFamilyQuarantineTests(ITestOutputHelper output)
+    public ThreatFamilyQuarantineTests(ITestOutputHelper output, CorpusScans scans)
     {
+        _scans = scans;
         _output = output;
         _quarantineFolder = FindQuarantineFolder();
     }
@@ -116,9 +119,7 @@ public class ThreatFamilyQuarantineTests
     {
         var path = GetSamplePath(filename);
         var assemblyBytes = File.ReadAllBytes(path);
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), assemblyBytes, false);
 
         dto.ThreatFamilies.Should().NotBeNullOrEmpty();
@@ -137,9 +138,7 @@ public class ThreatFamilyQuarantineTests
     {
         var path = GetSamplePath("NoPolice.dll.di");
         var assemblyBytes = File.ReadAllBytes(path);
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), assemblyBytes, false);
 
         var family = dto.ThreatFamilies!.Single(match => match.FamilyId == "family-webdownload-stage-exec-v3");
@@ -156,7 +155,7 @@ public class ThreatFamilyQuarantineTests
     public void Scan_UniverseLibDisguisedDownloader_ShouldRetainStagedExecutionEvidence()
     {
         var path = GetSamplePath("UniverseLib.Mono.dll.di");
-        var findings = new AssemblyScanner(RuleFactory.CreateDefaultRules()).Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), File.ReadAllBytes(path), false);
 
         dto.Input.Sha256Hash.Should().Be("2c754bcd9532ea2d2b75a37d456cb36e97ae341eb388dd29805a081174de83cb");
@@ -173,8 +172,7 @@ public class ThreatFamilyQuarantineTests
     public void Scan_RandomSkins_ShouldRetainBehaviorEvidenceWithoutItsKnownHash()
     {
         var path = GetSamplePath("RandomSkins.dll.di");
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var familyMatches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
         var variantDisposition = new ThreatDispositionClassifier().Classify(findings, familyMatches);
         var behaviorOnly = new ThreatDispositionClassifier().Classify(findings, threatFamilies: null);
@@ -201,8 +199,7 @@ public class ThreatFamilyQuarantineTests
         string filename)
     {
         var path = GetSamplePath(filename);
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var familyMatches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
         var disposition = new ThreatDispositionClassifier().Classify(findings, familyMatches);
 
@@ -222,7 +219,7 @@ public class ThreatFamilyQuarantineTests
     public void Scan_SolanaDeadDropReflectiveScriptLauncher_ShouldMatchFamilyWithoutItsKnownHash()
     {
         var path = GetSamplePath("BetterWalkersHotScenes.dll.di");
-        var findings = new AssemblyScanner(RuleFactory.CreateDefaultRules()).Scan(path).ToList();
+        var findings = _scans.Get(path);
         var familyMatches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
         var disposition = new ThreatDispositionClassifier().Classify(findings, familyMatches);
 
@@ -248,9 +245,7 @@ public class ThreatFamilyQuarantineTests
     {
         var path = GetSamplePath(filename);
         var assemblyBytes = File.ReadAllBytes(path);
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), assemblyBytes, false);
 
         dto.Findings.Should().NotBeEmpty();
@@ -269,9 +264,7 @@ public class ThreatFamilyQuarantineTests
     {
         var path = GetSamplePath(filename);
         var assemblyBytes = File.ReadAllBytes(path);
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), assemblyBytes, false);
 
         dto.ThreatFamilies.Should().NotBeNullOrEmpty();
@@ -304,9 +297,7 @@ public class ThreatFamilyQuarantineTests
     {
         var path = GetSamplePath(filename);
         var assemblyBytes = File.ReadAllBytes(path);
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
-        var findings = scanner.Scan(path).ToList();
+        var findings = _scans.Get(path);
         var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), assemblyBytes, false);
 
         dto.ThreatFamilies.Should().NotBeNullOrEmpty();
@@ -323,13 +314,11 @@ public class ThreatFamilyQuarantineTests
     [SkippableFact]
     public void Scan_ExactDuplicateSamples_ShouldShareBehaviorFamilyMatchWithoutHashShortcut()
     {
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
         var realRadioPath = GetSamplePath("RealRadio.dll.di");
         var s1ApiPath = GetSamplePath("S1API.Il2Cpp.MelonLoader.dll.di");
 
-        var realRadioDto = ScanResultMapper.ToDto(scanner.Scan(realRadioPath).ToList(), Path.GetFileName(realRadioPath), File.ReadAllBytes(realRadioPath), false);
-        var s1ApiDto = ScanResultMapper.ToDto(scanner.Scan(s1ApiPath).ToList(), Path.GetFileName(s1ApiPath), File.ReadAllBytes(s1ApiPath), false);
+        var realRadioDto = ScanResultMapper.ToDto(_scans.Get(realRadioPath), Path.GetFileName(realRadioPath), File.ReadAllBytes(realRadioPath), false);
+        var s1ApiDto = ScanResultMapper.ToDto(_scans.Get(s1ApiPath), Path.GetFileName(s1ApiPath), File.ReadAllBytes(s1ApiPath), false);
 
         realRadioDto.Input.Sha256Hash.Should().Be(s1ApiDto.Input.Sha256Hash);
         realRadioDto.ThreatFamilies.Should().NotBeNullOrEmpty();
@@ -350,13 +339,11 @@ public class ThreatFamilyQuarantineTests
     [SkippableFact]
     public void Scan_NeedolinPlayMakerXPair_ShouldIdentifyMaliciousCompanionAssembly()
     {
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
-
         var needolinPath = GetSamplePath("NeedolinSilkRegeneration.dll.di");
         var playMakerXPath = GetSamplePath("PlayMakerX.dll.di");
 
-        var needolinDto = ScanResultMapper.ToDto(scanner.Scan(needolinPath).ToList(), Path.GetFileName(needolinPath), File.ReadAllBytes(needolinPath), false);
-        var playMakerXDto = ScanResultMapper.ToDto(scanner.Scan(playMakerXPath).ToList(), Path.GetFileName(playMakerXPath), File.ReadAllBytes(playMakerXPath), false);
+        var needolinDto = ScanResultMapper.ToDto(_scans.Get(needolinPath), Path.GetFileName(needolinPath), File.ReadAllBytes(needolinPath), false);
+        var playMakerXDto = ScanResultMapper.ToDto(_scans.Get(playMakerXPath), Path.GetFileName(playMakerXPath), File.ReadAllBytes(playMakerXPath), false);
 
         needolinDto.Assembly.Should().NotBeNull();
         needolinDto.Assembly!.ReferencedAssemblies.Should().Contain("PlayMakerX");
@@ -392,21 +379,21 @@ public class ThreatFamilyQuarantineTests
         var samplePaths = GetRecursiveQuarantineSamplePaths();
         samplePaths.Should().NotBeEmpty("recursive quarantine corpus should contain malware samples");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
+        var modeledPaths = samplePaths.Where(path =>
+        {
+            var fixtureKey = Path.GetRelativePath(_quarantineFolder!, path).Replace(Path.DirectorySeparatorChar, '\\');
+            return !RecursiveSamplesAwaitingBehaviorModel.Contains(fixtureKey) &&
+                   !RecursiveNonMaliciousPackageCompanions.Contains(fixtureKey);
+        }).ToArray();
+        _scans.Prepare(modeledPaths);
         var failures = new List<string>();
 
-        foreach (var path in samplePaths)
+        foreach (var path in modeledPaths)
         {
             var relativePath = Path.GetRelativePath(_quarantineFolder!, path);
-            var fixtureKey = relativePath.Replace(Path.DirectorySeparatorChar, '\\');
-            if (RecursiveSamplesAwaitingBehaviorModel.Contains(fixtureKey) ||
-                RecursiveNonMaliciousPackageCompanions.Contains(fixtureKey))
-            {
-                continue;
-            }
 
             var assemblyBytes = File.ReadAllBytes(path);
-            var findings = scanner.Scan(path).ToList();
+            var findings = _scans.Get(path);
             var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), assemblyBytes, false);
             var classification = dto.Disposition?.Classification ?? "<missing>";
             var familyIds = dto.ThreatFamilies?.Select(match => match.FamilyId).ToList() ?? [];
@@ -443,14 +430,14 @@ public class ThreatFamilyQuarantineTests
             .ToList();
         samplePaths.Should().NotBeEmpty("new quarantine sub-folders should contain samples");
 
-        var scanner = new AssemblyScanner(RuleFactory.CreateDefaultRules());
+        _scans.Prepare(samplePaths);
         var exactHashMatches = new List<string>();
 
         foreach (var path in samplePaths)
         {
             var relativePath = Path.GetRelativePath(_quarantineFolder!, path);
             var assemblyBytes = File.ReadAllBytes(path);
-            var findings = scanner.Scan(path).ToList();
+            var findings = _scans.Get(path);
             var dto = ScanResultMapper.ToDto(findings, Path.GetFileName(path), assemblyBytes, false);
 
             if (dto.ThreatFamilies?.Any(match => match.ExactHashMatch) == true)

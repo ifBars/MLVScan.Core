@@ -1,5 +1,6 @@
 using MLVScan.Abstractions;
 using MLVScan.Models;
+using MLVScan.Services.Helpers;
 using Mono.Cecil;
 
 namespace MLVScan.Models.Rules
@@ -189,7 +190,7 @@ namespace MLVScan.Models.Rules
             if (method?.DeclaringType == null)
                 return false;
 
-            if (method.Resolve() is not { } methodDef)
+            if (CachingAssemblyResolver.ResolveMethod(method) is not { } methodDef)
                 return false;
 
             // Check if this is a PInvoke method

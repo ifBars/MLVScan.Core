@@ -6,8 +6,14 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- The parallel corpus scans allocate heavily on independent workers. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(EnableMlvScanProfiling)' == 'true'">
+    <RuntimeHostConfigurationOption Include="MLVScan.Profiling" Value="true" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />

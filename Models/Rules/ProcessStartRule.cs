@@ -230,7 +230,7 @@ namespace MLVScan.Models.Rules
                     {
                         RuleId = RuleId,
                         HasConstrainedRestartEvidence = true,
-                        SourceInstruction = instructions[index]
+                        SourceInstruction = InstructionIdentity.For(instructions[index])
                     };
                 }
 
@@ -1149,20 +1149,21 @@ namespace MLVScan.Models.Rules
                 }
             }
 
+            var indexes = InstructionValueResolver.GetInstructionIndexes(instructions);
             for (int i = 0; i < instructions.Count; i++)
             {
                 if (instructions[i].Operand is Instruction target)
                 {
-                    int targetIndex = instructions.IndexOf(target);
-                    if (targetIndex > validationIndex && targetIndex <= processStartIndex)
+                    if (indexes.TryGetValue(target, out int targetIndex) &&
+                        targetIndex > validationIndex && targetIndex <= processStartIndex)
                         return false;
                 }
                 else if (instructions[i].Operand is Instruction[] targets)
                 {
                     foreach (var switchTarget in targets)
                     {
-                        int targetIndex = instructions.IndexOf(switchTarget);
-                        if (targetIndex > validationIndex && targetIndex <= processStartIndex)
+                        if (switchTarget != null && indexes.TryGetValue(switchTarget, out int targetIndex) &&
+                            targetIndex > validationIndex && targetIndex <= processStartIndex)
                             return false;
                     }
                 }

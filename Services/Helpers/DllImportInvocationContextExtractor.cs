@@ -422,7 +422,7 @@ namespace MLVScan.Services.Helpers
             entryPoint = string.Empty;
             try
             {
-                if (calledMethod.Resolve() is not { } methodDef)
+                if (CachingAssemblyResolver.ResolveMethod(calledMethod, allowMissing: true) is not { } methodDef)
                     return false;
 
                 if ((methodDef.Attributes & MethodAttributes.PInvokeImpl) == 0 || methodDef.PInvokeInfo == null)
