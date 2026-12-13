@@ -107,6 +107,20 @@ jobs:
     - name: Verify version drift guard
       run: dotnet test MLVScan.Core.Tests/MLVScan.Core.Tests.csproj --filter "FullyQualifiedName~MLVScanVersionsTests.CoreVersion_MatchesDirectoryBuildPropsVersion"
 
+    - name: Verify release notes
+      env:
+        VERSION: ${{ needs.check-version.outputs.new-version }}
+      run: |
+        set -euo pipefail
+        dotnet test MLVScan.Core.Tests/MLVScan.Core.Tests.csproj --filter "FullyQualifiedName~ReleaseNotesTests"
+        # A manual dispatch may name a version other than Directory.Build.props.
+        if [[ ! -s "docs/release-notes/v$VERSION.md" ]]; then
+          echo "::error::Missing docs/release-notes/v$VERSION.md. See docs/release-notes/README.md." >&2
+          exit 1
+        fi
+        mkdir -p release-notes
+        cp "docs/release-notes/v$VERSION.md" release-notes/RELEASE_NOTES.md
+
     - name: Build
       run: dotnet build MLVScan.Core.csproj -c Release
 
@@ -118,6 +132,13 @@ jobs:
       with:
         name: release-package
         path: ./nupkg/*.nupkg
+        if-no-files-found: error
+
+    - name: Upload release notes
+      uses: actions/upload-artifact@v6
+      with:
+        name: release-notes
+        path: ./release-notes/RELEASE_NOTES.md
         if-no-files-found: error
 
   create-release:
@@ -135,6 +156,12 @@ jobs:
         name: release-package
         path: ./nupkg
 
+    - name: Download release notes
+      uses: actions/download-artifact@v6
+      with:
+        name: release-notes
+        path: ./release-notes
+
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
       env:
@@ -145,7 +172,9 @@ jobs:
         draft: false
         prerelease: false
         make_latest: true
-        generate_release_notes: true
+        # Written by hand in docs/release-notes/; see docs/release-notes/README.md.
+        body_path: ./release-notes/RELEASE_NOTES.md
+        generate_release_notes: false
         files: ./nupkg/*.nupkg
 
     - name: Summary
