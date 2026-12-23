@@ -53,7 +53,7 @@ internal static partial class ThreatFamilyCatalog
     {
         var task = context.Findings.FirstOrDefault(finding =>
             string.Equals(finding.RuleId, "ProcessStartRule", StringComparison.Ordinal) &&
-            HasHiddenExecutionIndicators(finding) &&
+            FindingContainsAny(finding, "CreateNoWindow=true", "WindowStyle=Hidden", "WindowStyle Hidden") &&
             RegistersSystemScheduledTask(finding.Description));
         if (task == null)
         {
