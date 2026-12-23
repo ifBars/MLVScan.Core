@@ -40,7 +40,7 @@ public sealed class ScanDiagnosticSummary
 
     private static readonly HashSet<string> Patterns = new(Enum.GetNames(typeof(DataFlowPattern)), StringComparer.Ordinal);
 
-    private static readonly HashSet<string> FamilyIds = new(new[] { "family-blockchain-java-stager-v1", "family-dynamic-assembly-reflection-loader-v2", "family-embedded-resource-script-stager-v1", "family-encoded-powershell-tempcmd-stager-v1", "family-hex-remote-config-tempcmd-stager-v1", "family-obfuscated-metadata-loader-v2", "family-pawns-app-dropper-v1", "family-powershell-iwr-dlbat-v1", "family-remote-script-pipe-shell-v1", "family-remote-text-shell-exec-v1", "family-resource-shell32-tempcmd-v2", "family-webdownload-stage-exec-v3" }, StringComparer.Ordinal);
+    private static readonly HashSet<string> FamilyIds = new(new[] { "family-blockchain-java-stager-v1", "family-dynamic-assembly-reflection-loader-v2", "family-embedded-resource-script-stager-v1", "family-encoded-powershell-tempcmd-stager-v1", "family-hex-remote-config-tempcmd-stager-v1", "family-obfuscated-metadata-loader-v2", "family-pawns-app-dropper-v1", "family-powershell-iwr-dlbat-v1", "family-remote-script-pipe-shell-v1", "family-remote-text-shell-exec-v1", "family-resource-shell32-tempcmd-v2", "family-scheduled-task-system-stager-v1", "family-webdownload-stage-exec-v3" }, StringComparer.Ordinal);
 
     private void Add(string key, int count = 1)
     {

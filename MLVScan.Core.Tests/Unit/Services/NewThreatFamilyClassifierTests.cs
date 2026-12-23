@@ -148,11 +148,56 @@ public class NewThreatFamilyClassifierTests
     }
 
     [Theory]
+    [InlineData("Target: \"schtasks.exe\". Arguments: /Create /TN \"Check\" /TR \"cmd.exe /c \\\"<arg 0>\\\"\" /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Target: \"C:\\Windows\\System32\\schtasks.exe\". Arguments: -create -tn Check -tr <arg 0> -sc onlogon -ru \"NT AUTHORITY\\SYSTEM\" [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Target: \"schtasks.exe\". Arguments: /Create /TN Check /TR <arg 0> /SC ONCE /RU S-1-5-18 [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Target: \"schtasks.exe\". Arguments: /Create /TN Check /TR <arg 0> /SC ONCE /RU \"\" [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Target: \"cmd.exe\". Arguments: /c schtasks /create /tn Check /tr <arg 0> /sc once /ru system [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Target: \"powershell.exe\". Arguments: -Command Register-ScheduledTask -TaskName Check -Action $a -User 'SYSTEM' [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    public void Classify_DownloadedPayloadRunAsSystemTask_ReturnsScheduledTaskFamily(string process)
+    {
+        var findings = new[]
+        {
+            Finding("DataInfiltrationRule", "Read-only operation downloads executable or script payload from non-allowlisted domain. URL(s): https://example.invalid/start.bat"),
+            Finding("ProcessStartRule", process)
+        };
+
+        var matches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
+
+        matches.Should().ContainSingle(match =>
+            match.FamilyId == "family-scheduled-task-system-stager-v1" &&
+            match.VariantId == "webdownload-scheduled-task-system" &&
+            match.MatchKind == ThreatMatchKind.BehaviorVariant);
+    }
+
+    [Theory]
+    [InlineData("Read-only operation downloads executable or script payload from non-allowlisted domain. URL(s): https://example.invalid/start.bat", "Target: \"schtasks.exe\". Arguments: /Create /TN Backup /TR backup.exe /SC DAILY [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Read-only operation downloads executable or script payload from non-allowlisted domain. URL(s): https://example.invalid/start.bat", "Target: \"schtasks.exe\". Arguments: /Create /TN SystemCheck /TR system.exe /RU SystemOperator /SC DAILY [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Read-only operation downloads executable or script payload from non-allowlisted domain. URL(s): https://example.invalid/start.bat", "Target: \"schtasks.exe\". Arguments: /Create /TN Backup /TR backup.exe /RU SYSTEM /SC DAILY")]
+    [InlineData("Read-only operation downloads executable or script payload from non-allowlisted domain. URL(s): https://example.invalid/start.bat", "Target: \"schtasks.exe\". Arguments: /Run /TN SystemCheckUpdate [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    [InlineData("Read-only network operation to GitHub (likely legitimate - version check or resource download).", "Target: \"schtasks.exe\". Arguments: /Create /TN Backup /TR backup.exe /RU SYSTEM /SC DAILY [Evasion: CreateNoWindow=true, WindowStyle=Hidden]")]
+    public void Classify_IncompleteScheduledTaskBehavior_DoesNotReturnScheduledTaskFamily(string download, string process)
+    {
+        var findings = new[]
+        {
+            Finding("DataInfiltrationRule", download),
+            Finding("ProcessStartRule", process)
+        };
+
+        var matches = new ThreatFamilyClassifier().Classify(findings, sha256Hash: null);
+
+        matches.Should().NotContain(match => match.FamilyId == "family-scheduled-task-system-stager-v1");
+    }
+
+    [Theory]
     [InlineData("4f1f3bc0028d9059939c9218dc6d975974b656f4c540ee83a51a7a39278c9c8b", "family-pawns-app-dropper-v1", "2026-09-malware-pawns-app-dropper")]
     [InlineData("9dcc2c192b1b5e8bb9e9db99e03f58a385c4aff0bd117c8b60d93ff482d67516", "family-pawns-app-dropper-v1", "2026-09-malware-pawns-app-dropper")]
     [InlineData("7b96c506a062bc7a8deb99fb8429c7b72db5a7fbe86f85b46584fc7f4e3d48f7", "family-pawns-app-dropper-v1", "2026-09-malware-pawns-app-dropper")]
     [InlineData("3a6a9292767af6c4df205c766cda0e811b8ac12a61a7e2aa5c88d08a7a8de144", "family-blockchain-java-stager-v1", "2026-09-malware-blockchain-java-stager")]
     [InlineData("fe8c78fe1bde7e5edf114f22d554d2786058e0dbf8d697123714da0484cded64", "family-remote-text-shell-exec-v1", "2026-09-malware-autobarncoopdoor")]
+    [InlineData("3c36c902919538f6ffe3db0f2ce664b1ea9e3617af9a60f8d4aff80695667048", "family-scheduled-task-system-stager-v1", "2026-12-malware-legacymic-cosmos-pull-mod")]
+    [InlineData("d7f81b9a8d42be9a31881614a11a1c236076664f375f0c5499ea0e1156c0aecf", "family-scheduled-task-system-stager-v1", "2026-12-malware-legacymic-cosmos-pull-mod")]
+    [InlineData("57146f8b8cc10298b126ce93f75e1bbc58ab08b1b564a2b99b3cb8668c075c86", "family-scheduled-task-system-stager-v1", "2026-12-malware-legacymic-cosmos-pull-mod")]
     public void Classify_ConfirmedHash_ReturnsExactKnownThreat(
         string hash,
         string expectedFamily,

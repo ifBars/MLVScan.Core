@@ -17,6 +17,7 @@ internal static partial class ThreatFamilyCatalog
         CreatePawnsAppDropperFamily(),
         CreateBlockchainJavaStagerFamily(),
         CreateRemoteTextShellExecutionFamily(),
+        CreateScheduledTaskSystemStagerFamily(),
         new ThreatFamilyDefinition
         {
             FamilyId = "family-resource-shell32-tempcmd-v2",

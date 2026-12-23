@@ -16,6 +16,8 @@ public class NewSampleThreatFamilyTests
     [InlineData(@"Meowtopia\Meowtopia.dll.di", "family-webdownload-stage-exec-v3", "webdownload-temp-hidden-launch-generic")]
     [InlineData(@"Polygamy\ValleyPolygamy.dll.di", "family-blockchain-java-stager-v1", "evm-resolved-jar-runas")]
     [InlineData(@"SunriseFurrowCoach\SunriseFurrowCoach.dll.di", "family-blockchain-java-stager-v1", "evm-resolved-jar-runas")]
+    [InlineData(@"LegacyMic\LegacyMic.dll.di", "family-scheduled-task-system-stager-v1", "webdownload-scheduled-task-system")]
+    [InlineData(@"CosmosPrivatePullMod\CosmosPrivatePullMod.dll.di", "family-scheduled-task-system-stager-v1", "webdownload-scheduled-task-system")]
     public void Scan_NewMaliciousSample_WithoutHashEvidence_ShouldMatchBehaviorFamily(
         string relativePath,
         string expectedFamilyId,
@@ -56,6 +58,8 @@ public class NewSampleThreatFamilyTests
     [InlineData(@"Meowtopia\Meowtopia.dll.di", "family-webdownload-stage-exec-v3")]
     [InlineData(@"Polygamy\ValleyPolygamy.dll.di", "family-blockchain-java-stager-v1")]
     [InlineData(@"SunriseFurrowCoach\SunriseFurrowCoach.dll.di", "family-blockchain-java-stager-v1")]
+    [InlineData(@"LegacyMic\LegacyMic.dll.di", "family-scheduled-task-system-stager-v1")]
+    [InlineData(@"CosmosPrivatePullMod\CosmosPrivatePullMod.dll.di", "family-scheduled-task-system-stager-v1")]
     public void Scan_NewMaliciousSample_WithHashEvidence_ShouldBeExactKnownThreat(
         string relativePath,
         string expectedFamilyId)

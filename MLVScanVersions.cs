@@ -7,7 +7,7 @@ namespace MLVScan;
 /// </summary>
 public static class MLVScanVersions
 {
-    internal const string DeclaredCoreVersion = "1.11.2";
+    internal const string DeclaredCoreVersion = "1.11.3";
 
     /// <summary>
     /// The JSON schema version (semver).
