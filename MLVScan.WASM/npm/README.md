@@ -170,7 +170,8 @@ interface ScanResult {
 
 ### `AnalysisCompleteness`
 
-`NotApplicable` means the file is not managed .NET code, such as a native DLL. It is not a clean verdict.
+`NotApplicable` means the file is a native PE file, such as a native DLL, or a macOS AppleDouble sidecar.
+It is not a clean verdict. Other unsupported files are reported as incomplete.
 
 ```ts
 interface AnalysisCompleteness {
