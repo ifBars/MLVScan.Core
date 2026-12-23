@@ -108,8 +108,8 @@ const result = await scanAssemblyWithConfig(bytes, 'MyMod.dll', {
 | `isScannerReady()` | `boolean` | True when init has completed with either real WASM or mock fallback. |
 | `isMockScanner()` | `boolean` | True when running in mock mode. |
 | `getScannerStatus()` | `ScannerStatus` | Full status snapshot: ready, mock, explicit mock, and init error. |
-| `getScannerVersion()` | `Promise<string>` | Scanner engine version, such as `"1.7.1"`. Returns `"1.0.0-mock"` in mock mode. |
-| `getSchemaVersion()` | `Promise<string>` | Result schema version, currently `"1.4.0"`. |
+| `getScannerVersion()` | `Promise<string>` | Scanner engine version, such as `"1.11.2"`. Returns `"1.0.0-mock"` in mock mode. |
+| `getSchemaVersion()` | `Promise<string>` | Result schema version, currently `"1.5.0"`. |
 | `getInitError()` | `Error \| null` | The error that caused WASM fallback, or null if healthy. |
 
 ## Configuration And Result Detail
@@ -153,17 +153,32 @@ await initScanner({ baseUrl: '/', throwOnInitFailure: true })
 
 ```ts
 interface ScanResult {
-  schemaVersion: '1.4.0'
+  schemaVersion: '1.5.0'
   metadata: ScanMetadata
   input: ScanInput
   assembly?: AssemblyMetadata | null
   summary: ScanSummary
+  analysisCompleteness: AnalysisCompleteness
   findings: Finding[]
   callChains?: CallChain[] | null
   dataFlows?: DataFlowChain[] | null
   developerGuidance?: DeveloperGuidance[] | null
   threatFamilies?: ThreatFamily[] | null
   disposition?: ThreatDisposition | null
+}
+```
+
+### `AnalysisCompleteness`
+
+`NotApplicable` means the file is a native PE file, such as a native DLL, or a macOS AppleDouble sidecar.
+It is not a clean verdict. Other unsupported files are reported as incomplete.
+
+```ts
+interface AnalysisCompleteness {
+  status: 'Complete' | 'Partial' | 'Incomplete' | 'NotApplicable'
+  isComplete: boolean
+  reviewRecommended: boolean
+  reasons: AnalysisCompletenessReason[]
 }
 ```
 
@@ -241,7 +256,7 @@ interface ThreatFamily {
 
 ```ts
 interface ThreatDisposition {
-  classification: 'Clean' | 'Suspicious' | 'KnownThreat'
+  classification: 'Clean' | 'ManualReviewRequired' | 'Suspicious' | 'KnownThreat' | 'NotApplicable'
   headline: string
   summary: string
   blockingRecommended: boolean
